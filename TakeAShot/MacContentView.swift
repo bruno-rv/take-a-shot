@@ -246,14 +246,60 @@ struct MacToolbar: View {
     @ObservedObject var editorModel: AnnotationEditorModel
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 7) {
-                Circle().fill(.red).frame(width: 12, height: 12)
-                Circle().fill(.yellow).frame(width: 12, height: 12)
-                Circle().fill(.green).frame(width: 12, height: 12)
-            }
-            .padding(.horizontal, 5)
+        ViewThatFits(in: .horizontal) {
+            namedToolbar
+            compactToolbar
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 58)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(.white)
+        .background(Color(red: 0.08, green: 0.12, blue: 0.19).opacity(0.93))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 22, y: 14)
+    }
 
+    private var namedToolbar: some View {
+        HStack(spacing: 8) {
+            windowControls
+            undoRedoControls
+            toolButtons(showsLabel: true)
+            Spacer()
+            zoomControls
+        }
+    }
+
+    private var compactToolbar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                windowControls
+                undoRedoControls
+                Spacer(minLength: 0)
+                zoomControls
+            }
+
+            HStack(spacing: 5) {
+                toolButtons(showsLabel: false)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private var windowControls: some View {
+        HStack(spacing: 7) {
+            Circle().fill(.red).frame(width: 12, height: 12)
+            Circle().fill(.yellow).frame(width: 12, height: 12)
+            Circle().fill(.green).frame(width: 12, height: 12)
+        }
+        .padding(.horizontal, 5)
+    }
+
+    private var undoRedoControls: some View {
+        HStack(spacing: 8) {
             toolbarIcon(
                 "Undo annotation",
                 "arrow.uturn.backward",
@@ -268,26 +314,42 @@ struct MacToolbar: View {
                 action: appState.redoAnnotation
             )
                 .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
+    }
 
-            ForEach(AnnotationTool.allCases) { tool in
-                Button {
-                    selectedTool = tool
-                } label: {
+    private func toolButtons(showsLabel: Bool) -> some View {
+        ForEach(AnnotationTool.allCases) { tool in
+            toolButton(tool, showsLabel: showsLabel)
+        }
+    }
+
+    private func toolButton(_ tool: AnnotationTool, showsLabel: Bool) -> some View {
+        Button {
+            selectedTool = tool
+        } label: {
+            Group {
+                if showsLabel {
                     Label(tool.rawValue, systemImage: tool.symbol)
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 11)
-                        .frame(height: 36)
-                        .foregroundStyle(selectedTool == tool ? .white : .white.opacity(0.78))
-                        .background(selectedTool == tool ? Color.accentColor : Color.white.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else {
+                    Image(systemName: tool.symbol)
+                        .frame(width: 34, height: 34)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(tool.rawValue) annotation tool")
-                .accessibilityAddTraits(selectedTool == tool ? .isSelected : [])
             }
+            .frame(height: 36)
+            .foregroundStyle(selectedTool == tool ? .white : .white.opacity(0.78))
+            .background(selectedTool == tool ? Color.accentColor : Color.white.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(tool.rawValue) annotation tool")
+        .accessibilityAddTraits(selectedTool == tool ? .isSelected : [])
+        .help(tool.rawValue)
+    }
 
-            Spacer()
-
+    private var zoomControls: some View {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .frame(width: 24)
             Slider(value: $editorModel.zoom, in: 0.25...4)
@@ -303,16 +365,6 @@ struct MacToolbar: View {
                 .background(.white.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .padding(.horizontal, 12)
-        .frame(height: 58)
-        .foregroundStyle(.white)
-        .background(Color(red: 0.08, green: 0.12, blue: 0.19).opacity(0.93))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.18), radius: 22, y: 14)
     }
 
     private func toolbarIcon(
@@ -406,59 +458,12 @@ struct MacRecordingBar: View {
     @State private var includesMicrophone = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                appState.startRecording(
-                    format: format,
-                    includesSystemAudio: includesSystemAudio,
-                    includesMicrophone: includesMicrophone
-                )
-            } label: {
-                Label(startLabel, systemImage: "record.circle.fill")
-            }
-            .buttonStyle(PrimaryCapsuleButtonStyle(tint: .red))
-            .disabled(!canStart)
-            .keyboardShortcut(shortcut.keyEquivalent, modifiers: shortcut.eventModifiers)
-            .accessibilityLabel("Start \(format == .mp4 ? "video" : "GIF") recording")
-
-            Picker("Recording format", selection: $format) {
-                Text("MP4").tag(RecordingFormat.mp4)
-                Text("GIF").tag(RecordingFormat.gif)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 130)
-            .disabled(!canStart)
-
-            Toggle("System audio", isOn: $includesSystemAudio)
-                .disabled(format == .gif || !canStart)
-                .help(format == .gif ? "GIF recording does not support audio." : "Include system audio")
-            Toggle("Microphone", isOn: $includesMicrophone)
-                .disabled(format == .gif || !canStart)
-                .help(format == .gif ? "GIF recording does not support audio." : "Include microphone audio")
-
-            recordingStatus
-
-            if appState.recordingState.kind == .recording {
-                Button(action: appState.stopRecording) {
-                    Label("Stop", systemImage: "stop.circle.fill")
-                }
-                .buttonStyle(DarkCapsuleButtonStyle())
-                .keyboardShortcut(shortcut.keyEquivalent, modifiers: shortcut.eventModifiers)
-                .accessibilityLabel("Stop recording")
-            }
-
-            if appState.canCancelRecording {
-                Button(action: appState.cancelRecording) {
-                    Label("Cancel", systemImage: "xmark.circle")
-                }
-                .buttonStyle(DarkCapsuleButtonStyle())
-                .accessibilityLabel("Cancel recording")
-            }
-
-            Spacer()
+        ViewThatFits(in: .horizontal) {
+            fullRecordingBar
+            compactRecordingBar
         }
         .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(red: 0.08, green: 0.12, blue: 0.19).opacity(0.93))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
@@ -468,8 +473,106 @@ struct MacRecordingBar: View {
         .shadow(color: .black.opacity(0.18), radius: 22, y: 14)
     }
 
+    private var fullRecordingBar: some View {
+        HStack(spacing: 8) {
+            startButton
+            formatPicker
+            audioToggles
+            recordingStatus
+            recordingActionButtons
+        }
+    }
+
+    private var compactRecordingBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                startButton
+                formatPicker
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                audioToggles
+                if hasRecordingActions {
+                    Spacer(minLength: 0)
+                } else {
+                    recordingStatus
+                    Spacer(minLength: 0)
+                }
+            }
+            if hasRecordingActions {
+                HStack(spacing: 8) {
+                    recordingStatus
+                    Spacer(minLength: 0)
+                    recordingActionButtons
+                }
+            }
+        }
+    }
+
+    private var startButton: some View {
+        Button {
+            appState.startRecording(
+                format: format,
+                includesSystemAudio: includesSystemAudio,
+                includesMicrophone: includesMicrophone
+            )
+        } label: {
+            Label(startLabel, systemImage: "record.circle.fill")
+        }
+        .buttonStyle(PrimaryCapsuleButtonStyle(tint: .red))
+        .disabled(!canStart)
+        .keyboardShortcut(shortcut.keyEquivalent, modifiers: shortcut.eventModifiers)
+        .accessibilityLabel("Start \(format == .mp4 ? "video" : "GIF") recording")
+    }
+
+    private var formatPicker: some View {
+        Picker("Recording format", selection: $format) {
+            Text("MP4").tag(RecordingFormat.mp4)
+            Text("GIF").tag(RecordingFormat.gif)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 130)
+        .disabled(!canStart)
+    }
+
+    private var audioToggles: some View {
+        HStack(spacing: 8) {
+            Toggle("System audio", isOn: $includesSystemAudio)
+                .disabled(format == .gif || !canStart)
+                .help(format == .gif ? "GIF recording does not support audio." : "Include system audio")
+            Toggle("Microphone", isOn: $includesMicrophone)
+                .disabled(format == .gif || !canStart)
+                .help(format == .gif ? "GIF recording does not support audio." : "Include microphone audio")
+        }
+    }
+
+    @ViewBuilder
+    private var recordingActionButtons: some View {
+        if appState.recordingState.kind == .recording {
+            Button(action: appState.stopRecording) {
+                Label("Stop", systemImage: "stop.circle.fill")
+            }
+            .buttonStyle(DarkCapsuleButtonStyle())
+            .keyboardShortcut(shortcut.keyEquivalent, modifiers: shortcut.eventModifiers)
+            .accessibilityLabel("Stop recording")
+        }
+
+        if appState.canCancelRecording {
+            Button(action: appState.cancelRecording) {
+                Label("Cancel", systemImage: "xmark.circle")
+            }
+            .buttonStyle(DarkCapsuleButtonStyle())
+            .accessibilityLabel("Cancel recording")
+        }
+    }
+
     private var canStart: Bool {
         appState.canStartRecording
+    }
+
+    private var hasRecordingActions: Bool {
+        appState.recordingState.kind == .recording || appState.canCancelRecording
     }
 
     private var startLabel: String {

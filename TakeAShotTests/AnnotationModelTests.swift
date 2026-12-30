@@ -1,7 +1,9 @@
 import AVFoundation
+import AppKit
 import Foundation
 import CoreGraphics
 import CoreVideo
+import SwiftUI
 import XCTest
 @testable import TakeAShot
 
@@ -29,6 +31,51 @@ final class AnnotationModelTests: XCTestCase {
         XCTAssertTrue(app.contains(".terminateLater"))
         XCTAssertTrue(app.contains("reply(toApplicationShouldTerminate: shouldTerminate)"))
         XCTAssertTrue(app.contains("Could Not Quit Safely"))
+    }
+
+    @MainActor
+    func testEditorWindowFitsSupportedSizesWithoutHorizontalClipping() {
+        let state = makeAppState(
+            library: InMemoryAppLibrary(),
+            exporter: AppCaptureExporterSpy(copyError: nil)
+        )
+        let shortcutController = HotKeyController(
+            registrar: LayoutTestHotKeyRegistrar(),
+            action: {}
+        )
+        let rootView = MacContentView(
+            shortcutController: shortcutController,
+            shortcutPreferencesStore: ShortcutPreferencesStore()
+        )
+        .environmentObject(state)
+
+        let supportedWindowSizes = [
+            CGSize(width: 1040, height: 720),
+            CGSize(width: 1040, height: 820),
+            CGSize(width: 1040, height: 1050),
+            CGSize(width: 1240, height: 720),
+            CGSize(width: 1240, height: 820),
+            CGSize(width: 1240, height: 1050),
+            CGSize(width: 1920, height: 720),
+            CGSize(width: 1920, height: 820),
+            CGSize(width: 1920, height: 1050),
+        ]
+
+        for proposedSize in supportedWindowSizes {
+            let hostingController = NSHostingController(rootView: rootView)
+            let measuredSize = hostingController.sizeThatFits(in: proposedSize)
+
+            XCTAssertLessThanOrEqual(
+                measuredSize.width,
+                proposedSize.width + 0.5,
+                "Editor content exceeds the proposed window width"
+            )
+            XCTAssertLessThanOrEqual(
+                measuredSize.height,
+                proposedSize.height + 0.5,
+                "Editor content exceeds the proposed window height"
+            )
+        }
     }
 
     @MainActor
@@ -3018,6 +3065,19 @@ private actor FailingCancellationRecordingController: AppRecordingControlling {
 
 private enum RegistrationTestError: Error {
     case failed
+}
+
+private final class LayoutTestHotKeyRegistrar: HotKeyRegistering {
+    struct Token {}
+
+    func register(
+        _ shortcut: ShortcutPreference,
+        action: @escaping @MainActor () -> Void
+    ) throws -> Token {
+        Token()
+    }
+
+    func unregister(_ token: Token) {}
 }
 
 private actor FailingRegistrationLibrary: AppLibraryServing {
