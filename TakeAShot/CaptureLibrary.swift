@@ -131,6 +131,17 @@ actor CaptureLibraryStore {
         let originalURL: URL
     }
 
+    private struct ImageFileFingerprint: Equatable {
+        let device: Int64
+        let inode: UInt64
+        let size: Int64
+        let mode: UInt32
+        let modificationSeconds: Int64
+        let modificationNanoseconds: Int64
+        let changeSeconds: Int64
+        let changeNanoseconds: Int64
+    }
+
     private let rootURL: URL
     private let ocr: any OCRRecognizing
     private let fileOperations: CaptureLibraryFileOperations
@@ -141,6 +152,8 @@ actor CaptureLibraryStore {
     private var currentLoadIssues: [CaptureLibraryLoadIssue] = []
     private var pendingOCRJobs: [OCRJob] = []
     private var ocrWorkerTask: Task<Void, Never>?
+    // Reuse successful decodes, not path checks; every hit requires fresh file metadata.
+    private var decodedImageFingerprints: [URL: ImageFileFingerprint] = [:]
 
     init(
         rootURL: URL,
@@ -184,6 +197,7 @@ actor CaptureLibraryStore {
             indexedRecords = []
             visibleRecords = []
             currentLoadIssues = []
+            decodedImageFingerprints.removeAll()
             return
         }
 
@@ -454,7 +468,10 @@ actor CaptureLibraryStore {
             try publish(updatedRecords)
             didPublish = true
             indexedRecords = updatedRecords
-            visibleRecords = validatedVisibleRecords(updatedRecords)
+            // The records were validated while holding the lock, and this
+            // transaction wrote the new assets before publishing the index.
+            // Avoid decoding every existing image a second time on this path.
+            visibleRecords = updatedRecords
             await didPublishCapture(image.id)
             try Task.checkCancellation()
             scheduleOCR(id: image.id, originalURL: originalURL)
@@ -945,6 +962,7 @@ actor CaptureLibraryStore {
             seenPaths.formUnion(paths)
             valid.append(record)
         }
+        decodedImageFingerprints = decodedImageFingerprints.filter { seenPaths.contains($0.key.path) }
         return (valid, issues)
     }
 
@@ -991,6 +1009,23 @@ actor CaptureLibraryStore {
     }
 
     private func isDecodableImage(at url: URL) -> Bool {
+        guard let fingerprint = imageFileFingerprint(at: url) else {
+            decodedImageFingerprints.removeValue(forKey: url)
+            return false
+        }
+        if decodedImageFingerprints[url] == fingerprint {
+            return true
+        }
+        decodedImageFingerprints.removeValue(forKey: url)
+        guard decodeImageIO(at: url) else { return false }
+        guard let confirmed = imageFileFingerprint(at: url), confirmed == fingerprint else {
+            return true
+        }
+        decodedImageFingerprints[url] = fingerprint
+        return true
+    }
+
+    private func decodeImageIO(at url: URL) -> Bool {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetStatus(source) == .statusComplete,
               CGImageSourceGetCount(source) > 0,
@@ -1005,6 +1040,23 @@ actor CaptureLibraryStore {
               ) else { return false }
         return image.width > 0 && image.height > 0
     }
+
+    private func imageFileFingerprint(at url: URL) -> ImageFileFingerprint? {
+        var information = stat()
+        let result = url.path.withCString { Darwin.lstat($0, &information) }
+        guard result == 0, (information.st_mode & S_IFMT) == S_IFREG else { return nil }
+        return ImageFileFingerprint(
+            device: Int64(information.st_dev),
+            inode: UInt64(information.st_ino),
+            size: Int64(information.st_size),
+            mode: UInt32(information.st_mode),
+            modificationSeconds: Int64(information.st_mtimespec.tv_sec),
+            modificationNanoseconds: Int64(information.st_mtimespec.tv_nsec),
+            changeSeconds: Int64(information.st_ctimespec.tv_sec),
+            changeNanoseconds: Int64(information.st_ctimespec.tv_nsec)
+        )
+    }
+
 
     private func validateMediaRecords(
         _ records: [CaptureRecord]

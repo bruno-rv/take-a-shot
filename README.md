@@ -38,7 +38,8 @@ and three-second delay options, and then start the capture.
 - **Scrolling** prompts you to choose a window and then scrolls it vertically
   while showing frame and pixel progress. You can cancel while it runs.
 
-Press **Shift-Option-5** anywhere in macOS to open the area-selection overlay.
+The default global shortcut is **Shift-Command-1 (⇧⌘1)**. Use it anywhere in
+macOS to open the area-selection overlay.
 Each completed image is saved to the local library and opened in the editor.
 
 Scrolling capture stops at 100 frames, 30,000 output pixels, or 60 seconds. It
@@ -52,8 +53,9 @@ or frames without a reliable overlap can stop the operation with an error.
 Choose a tool in the editor toolbar, and then work directly on the image:
 
 - Drag with **Arrow**, **Highlight**, **Blur**, or **Crop**.
-- Click with **Text**, enter the text, and press **Return** to commit it. Press
-  **Esc** to cancel the pending text.
+- Click with **Text** and enter the text. **Return** inserts a newline.
+  **Command-Return**, **Esc**, or clicking outside the field confirms it. An empty
+  or whitespace-only field is discarded.
 - Use **Select** to click an annotation, drag it to move it, or drag a corner
   handle to resize it. Press **Delete** to remove the selected annotation.
 - Use the toolbar or **Command-Z** and **Shift-Command-Z** to undo and redo.
