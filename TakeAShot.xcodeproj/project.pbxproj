@@ -33,6 +33,10 @@
 		C20000010000000000000001 /* HotKeyController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000010000000000000011 /* HotKeyController.swift */; };
 		D30000010000000000000001 /* PostCapturePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30000010000000000000011 /* PostCapturePanel.swift */; };
 		E50000010000000000000001 /* AppRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000010000000000000011 /* AppRuntime.swift */; };
+		D4C030000000000000000001 /* TextSniper.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C030000000000000000002 /* TextSniper.swift */; };
+		D4C020000000000000000001 /* ScreenshotComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C020000000000000000002 /* ScreenshotComposer.swift */; };
+		D4C010000000000000000001 /* ScreenColorPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C010000000000000000002 /* ScreenColorPicker.swift */; };
+		D4C000000000000000000001 /* ClipboardHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C000000000000000000002 /* ClipboardHistory.swift */; };
 		E50000010000000000000002 /* MenuBarViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000010000000000000012 /* MenuBarViews.swift */; };
 		E50000010000000000000003 /* ShortcutSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000010000000000000013 /* ShortcutSettingsView.swift */; };
 		2A0000020000000000000001 /* CaptureGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0000020000000000000011 /* CaptureGeometryTests.swift */; };
@@ -49,6 +53,10 @@
 		C20000010000000000000002 /* HotKeyControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000010000000000000012 /* HotKeyControllerTests.swift */; };
 		D30000010000000000000002 /* PostCapturePanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30000010000000000000012 /* PostCapturePanelTests.swift */; };
 		E50000010000000000000004 /* AppRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000010000000000000014 /* AppRuntimeTests.swift */; };
+		D4C031000000000000000001 /* TextSniperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C031000000000000000002 /* TextSniperTests.swift */; };
+		D4C021000000000000000001 /* ScreenshotComposerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C021000000000000000002 /* ScreenshotComposerTests.swift */; };
+		D4C011000000000000000001 /* ScreenColorPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C011000000000000000002 /* ScreenColorPickerTests.swift */; };
+		D4C001000000000000000001 /* ClipboardHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C001000000000000000002 /* ClipboardHistoryTests.swift */; };
 		F60000030000000000000001 /* TextInputKeyDecisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000030000000000000002 /* TextInputKeyDecisionTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -91,6 +99,10 @@
 		C20000010000000000000011 /* HotKeyController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotKeyController.swift; sourceTree = "<group>"; };
 		D30000010000000000000011 /* PostCapturePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostCapturePanel.swift; sourceTree = "<group>"; };
 		E50000010000000000000011 /* AppRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRuntime.swift; sourceTree = "<group>"; };
+		D4C030000000000000000002 /* TextSniper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextSniper.swift; sourceTree = "<group>"; };
+		D4C020000000000000000002 /* ScreenshotComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComposer.swift; sourceTree = "<group>"; };
+		D4C010000000000000000002 /* ScreenColorPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenColorPicker.swift; sourceTree = "<group>"; };
+		D4C000000000000000000002 /* ClipboardHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardHistory.swift; sourceTree = "<group>"; };
 		E50000010000000000000012 /* MenuBarViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarViews.swift; sourceTree = "<group>"; };
 		E50000010000000000000013 /* ShortcutSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutSettingsView.swift; sourceTree = "<group>"; };
 		2A0000020000000000000010 /* TakeAShotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TakeAShotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -108,6 +120,10 @@
 		C20000010000000000000012 /* HotKeyControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotKeyControllerTests.swift; sourceTree = "<group>"; };
 		D30000010000000000000012 /* PostCapturePanelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostCapturePanelTests.swift; sourceTree = "<group>"; };
 		E50000010000000000000014 /* AppRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRuntimeTests.swift; sourceTree = "<group>"; };
+		D4C031000000000000000002 /* TextSniperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextSniperTests.swift; sourceTree = "<group>"; };
+		D4C021000000000000000002 /* ScreenshotComposerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComposerTests.swift; sourceTree = "<group>"; };
+		D4C011000000000000000002 /* ScreenColorPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenColorPickerTests.swift; sourceTree = "<group>"; };
+		D4C001000000000000000002 /* ClipboardHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardHistoryTests.swift; sourceTree = "<group>"; };
 		F60000030000000000000002 /* TextInputKeyDecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextInputKeyDecisionTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -165,6 +181,10 @@
 				C20000010000000000000011 /* HotKeyController.swift */,
 				D30000010000000000000011 /* PostCapturePanel.swift */,
 				E50000010000000000000011 /* AppRuntime.swift */,
+				D4C030000000000000000002 /* TextSniper.swift */,
+				D4C020000000000000000002 /* ScreenshotComposer.swift */,
+				D4C010000000000000000002 /* ScreenColorPicker.swift */,
+				D4C000000000000000000002 /* ClipboardHistory.swift */,
 				E50000010000000000000012 /* MenuBarViews.swift */,
 				E50000010000000000000013 /* ShortcutSettingsView.swift */,
 				9A9000010000000000000012 /* RecordingUsage.plist */,
@@ -208,6 +228,10 @@
 				C20000010000000000000012 /* HotKeyControllerTests.swift */,
 				D30000010000000000000012 /* PostCapturePanelTests.swift */,
 				E50000010000000000000014 /* AppRuntimeTests.swift */,
+				D4C031000000000000000002 /* TextSniperTests.swift */,
+				D4C021000000000000000002 /* ScreenshotComposerTests.swift */,
+				D4C011000000000000000002 /* ScreenColorPickerTests.swift */,
+				D4C001000000000000000002 /* ClipboardHistoryTests.swift */,
 				F60000030000000000000002 /* TextInputKeyDecisionTests.swift */,
 			);
 			path = TakeAShotTests;
@@ -337,6 +361,10 @@
 				C20000010000000000000001 /* HotKeyController.swift in Sources */,
 				D30000010000000000000001 /* PostCapturePanel.swift in Sources */,
 				E50000010000000000000001 /* AppRuntime.swift in Sources */,
+				D4C030000000000000000001 /* TextSniper.swift in Sources */,
+				D4C020000000000000000001 /* ScreenshotComposer.swift in Sources */,
+				D4C010000000000000000001 /* ScreenColorPicker.swift in Sources */,
+				D4C000000000000000000001 /* ClipboardHistory.swift in Sources */,
 				E50000010000000000000002 /* MenuBarViews.swift in Sources */,
 				E50000010000000000000003 /* ShortcutSettingsView.swift in Sources */,
 			);
@@ -360,6 +388,10 @@
 				C20000010000000000000002 /* HotKeyControllerTests.swift in Sources */,
 				D30000010000000000000002 /* PostCapturePanelTests.swift in Sources */,
 				E50000010000000000000004 /* AppRuntimeTests.swift in Sources */,
+				D4C031000000000000000001 /* TextSniperTests.swift in Sources */,
+				D4C021000000000000000001 /* ScreenshotComposerTests.swift in Sources */,
+				D4C011000000000000000001 /* ScreenColorPickerTests.swift in Sources */,
+				D4C001000000000000000001 /* ClipboardHistoryTests.swift in Sources */,
 				F60000030000000000000001 /* TextInputKeyDecisionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

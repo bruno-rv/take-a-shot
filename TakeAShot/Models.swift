@@ -202,6 +202,9 @@ struct PresentedError: Identifiable, Equatable {
 }
 
 protocol AppLibraryServing: Sendable {
+    func persist(
+        image: CapturedImage, annotations: AnnotationDocument?, renderedImage: CGImage?
+    ) async throws -> CaptureRecord
     func load(matching query: String) async throws -> [CaptureRecord]
     func loadIssues() async -> [CaptureLibraryLoadIssue]
     func search(_ query: String) async -> [CaptureRecord]
@@ -274,6 +277,10 @@ final class AppState: ObservableObject {
     @Published private(set) var activeCapture: CapturedImage?
     @Published private(set) var annotationHistory: AnnotationDocument
     @Published private(set) var records: [CaptureRecord] = []
+    @Published private(set) var libraryRecords: [CaptureRecord] = []
+    @Published private(set) var clipboardHistory = ClipboardHistory()
+    @Published var isComposerPresented = false
+    @Published private(set) var isScreenToolActive = false
     @Published private(set) var searchText = ""
     @Published private(set) var recordingState: RecordingState = .idle
     @Published private(set) var progress: ScrollingCaptureProgress?
@@ -312,6 +319,7 @@ final class AppState: ObservableObject {
     private var recordingCreatedAt: Date?
     private var microphoneFallbackRequest: RecordingRequest?
     private var libraryQueryGeneration: UInt64 = 0
+    private var libraryReloadGeneration: UInt64 = 0
     private var tagPersistenceTasks: [UUID: Task<Void, Error>] = [:]
 
     init(
@@ -448,7 +456,7 @@ final class AppState: ObservableObject {
     }
 
     var canStartRecording: Bool {
-        !isCaptureActive
+        !isCaptureActive && !isScreenToolActive && !isComposerPresented
             && captureCancellationTask == nil
             && recordingTask == nil
             && recordingCleanupBarrier == nil
@@ -456,7 +464,7 @@ final class AppState: ObservableObject {
     }
 
     var canStartCapture: Bool {
-        !isCaptureActive
+        !isCaptureActive && !isScreenToolActive && !isComposerPresented
             && captureCancellationTask == nil
             && recordingTask == nil
             && recordingCleanupBarrier == nil
@@ -623,6 +631,7 @@ final class AppState: ObservableObject {
 
     func copyActiveCapture() {
         guard let capture = activeCapture else { return }
+        annotationEditor.resolvePendingText()
         let document = annotationHistory
         Task { [weak self] in
             await self?.copyCaptureForPostCapture(capture, document: document)
@@ -642,6 +651,7 @@ final class AppState: ObservableObject {
     ) async -> Bool {
         do {
             try await exporter.copy(capture: capture, document: document)
+            rememberImage(capture, document: document)
             return true
         } catch {
             present(error, title: "Copy Failed")
@@ -714,23 +724,113 @@ final class AppState: ObservableObject {
     func copyRecord(_ id: UUID) {
         Task { [weak self] in
             guard let self,
-                  let record = records.first(where: { $0.id == id }) else { return }
+                  let record = libraryRecords.first(where: { $0.id == id })
+                    ?? records.first(where: { $0.id == id }) else { return }
             do {
-                if record.kind == .video || record.kind == .gif {
+                if record.kind.isRecording {
                     try await exporter.copyFile(at: library.originalURL(for: id))
+                    clipboardHistory.record(.init(
+                        .recording(id), title: ClipboardHistory.title(record.title, date: .now)
+                    ))
                 } else {
-                    try await flushAnnotations()
+                    try await flushPendingAnnotations()
                     let capture = try await library.loadCapture(id: id)
                     let document = try await library.loadAnnotations(for: id)
-                    try await exporter.copy(
-                        capture: capture,
-                        document: document
-                    )
+                    _ = await copyCaptureForPostCapture(capture, document: document)
                 }
             } catch {
                 present(error, title: "Copy Failed")
             }
         }
+    }
+
+    private func rememberImage(_ capture: CapturedImage, document: AnnotationDocument) {
+        clipboardHistory.record(.init(
+            .image(document), title: ClipboardHistory.title(capture.title, date: .now)
+        ))
+    }
+
+    func recopy(
+        _ item: ClipboardHistory.Item,
+        writeText: @MainActor (String) throws -> Void = { try AppClipboard.write($0 as NSString) }
+    ) async {
+        guard clipboardHistory.items.contains(where: { $0.id == item.id }) else { return }
+        do {
+            switch item.content {
+            case .image(let document):
+                let capture = try await library.loadCapture(id: document.captureID)
+                try await exporter.copy(capture: capture, document: document)
+            case .recording(let id):
+                try await exporter.copyFile(at: library.originalURL(for: id))
+            case .text(let value), .color(let value):
+                try writeText(value)
+            }
+            if clipboardHistory.items.contains(where: { $0.id == item.id }) {
+                clipboardHistory.record(item)
+            }
+        } catch {
+            present(error, title: "Copy Failed")
+        }
+    }
+
+    func clearClipboardHistory() {
+        clipboardHistory.clear()
+    }
+
+    func runScreenTool(
+        _ tool: ScreenTool,
+        perform: @MainActor () async throws -> String?
+    ) async -> String? {
+        guard canStartCapture else { return nil }
+        isScreenToolActive = true
+        defer { isScreenToolActive = false }
+        do {
+            guard let value = try await perform() else { return nil }
+            switch tool {
+            case .textSniper:
+                let preview = value.drop(while: { $0.isWhitespace }).prefix(50)
+                    .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+                clipboardHistory.record(.init(.text(value), title: preview))
+                return "Text copied"
+            case .colorPicker:
+                clipboardHistory.record(.init(.color(value), title: value))
+                return "Copied \(value)"
+            }
+        } catch is CancellationError {
+            return nil
+        } catch {
+            present(error, title: tool.rawValue)
+            return nil
+        }
+    }
+
+    func compositionMatches(_ query: String) async -> [CaptureRecord] {
+        // OCR can finish after the editor's last refresh. Query the current index
+        // without changing the search field or results in the main window.
+        await library.search(query).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func imageForComposition(_ id: UUID) async throws -> CGImage {
+        try await flushPendingAnnotations()
+        let capture = try await library.loadCapture(id: id)
+        let document = try await library.loadAnnotations(for: id)
+        try Task.checkCancellation()
+        try ScreenshotComposition.validateSize(.init(width: capture.image.width, height: capture.image.height))
+        if document.items.isEmpty && document.cropRect == nil { return capture.image }
+        return try await DetachedAnnotationRenderService().render(capture: capture, document: document)
+    }
+
+    func saveComposition(_ image: CGImage) async throws {
+        try await flushPendingAnnotations()
+        let capture = CapturedImage(
+            id: UUID(), kind: .composition, title: "Screenshot composition",
+            createdAt: .now, image: image,
+            pixelSize: PixelSize(width: image.width, height: image.height)
+        )
+        try Task.checkCancellation()
+        _ = try await library.persist(image: capture, annotations: nil, renderedImage: nil)
+        receiveCapture(capture)
+        await captureSwitchTask?.value
     }
 
     func exportRecord(_ id: UUID, format: ExportFormat) {
@@ -777,6 +877,7 @@ final class AppState: ObservableObject {
             guard let self else { return }
             do {
                 try await library.delete(id: id)
+                clipboardHistory.removeCapture(id)
                 reloadLibrary()
                 if activeCapture?.id == id { activeCapture = nil }
             } catch {
@@ -912,6 +1013,8 @@ final class AppState: ObservableObject {
     }
 
     private func reloadLibrary() {
+        libraryReloadGeneration &+= 1
+        let reload = libraryReloadGeneration
         libraryQueryGeneration &+= 1
         let token = libraryQueryGeneration
         let query = searchText
@@ -920,6 +1023,9 @@ final class AppState: ObservableObject {
             do {
                 let result = try await library.load(matching: query)
                 let issues = await library.loadIssues()
+                let all = query.isEmpty ? result : await library.search("")
+                guard libraryReloadGeneration == reload else { return }
+                libraryRecords = all.sorted { $0.createdAt > $1.createdAt }
                 guard libraryQueryGeneration == token, searchText == query else { return }
                 records = result
                 if !issues.isEmpty {

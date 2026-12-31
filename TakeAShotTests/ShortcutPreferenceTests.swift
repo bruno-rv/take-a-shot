@@ -124,6 +124,21 @@ final class ShortcutPreferenceTests: XCTestCase {
         XCTAssertTrue(ShortcutPreferencesStore.managedActions.contains(.scrollingManual))
     }
 
+    func testToolShortcutConflictsWithGlobalAndEditorActionsAreDetected() {
+        let bindings = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, $0.defaultPreference) })
+        for action in ShortcutAction.allCases {
+            XCTAssertNil(action.conflict(with: action.defaultPreference, bindings: bindings))
+        }
+        XCTAssertEqual(
+            ShortcutAction.textSniper.conflict(with: ShortcutAction.scrolling.defaultPreference, bindings: bindings),
+            .scrolling
+        )
+        XCTAssertEqual(
+            ShortcutAction.area.conflict(with: ShortcutAction.colorPicker.defaultPreference, bindings: bindings),
+            .colorPicker
+        )
+    }
+
     func testMenuDoesNotAdvertiseStaleDefaultShortcutEquivalent() throws {
         let projectRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

@@ -34,10 +34,14 @@ final class HotKeyController<Registrar: HotKeyRegistering>: ObservableObject {
     @Published private(set) var currentShortcut: ShortcutPreference
     @Published private(set) var registrationError: HotKeyRegistrationError?
 
-    private let registrar: Registrar
+    let registrar: Registrar
     private let store: ShortcutPreferenceStore
     private let action: @MainActor () -> Void
     private var activeToken: Registrar.Token?
+
+    var registeredShortcut: ShortcutPreference? {
+        activeToken == nil ? nil : currentShortcut
+    }
 
     init(
         registrar: Registrar,
@@ -66,7 +70,7 @@ final class HotKeyController<Registrar: HotKeyRegistering>: ObservableObject {
             registrationError = .invalidShortcut
             return false
         }
-        guard shortcut != currentShortcut else {
+        guard shortcut != currentShortcut || activeToken == nil else {
             registrationError = nil
             return true
         }

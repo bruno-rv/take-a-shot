@@ -115,10 +115,10 @@ final class ScreenCaptureEngine: ScreenshotCapturing, @unchecked Sendable {
     private let provider: any ScreenCaptureKitProviding
     private let ownBundleIdentifier: String?
 
-    convenience init() {
+    convenience init(excludingOwnWindows: Bool = true) {
         self.init(
             provider: ScreenCaptureKitProvider(),
-            ownBundleIdentifier: Bundle.main.bundleIdentifier
+            ownBundleIdentifier: excludingOwnWindows ? Bundle.main.bundleIdentifier : nil
         )
     }
 

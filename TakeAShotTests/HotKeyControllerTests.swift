@@ -40,6 +40,19 @@ final class HotKeyControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testRetryAfterStartupConflictRegistersPreviouslyUnavailableShortcut() {
+        let fixture = HotKeyFixture(initial: .default)
+        fixture.registrar.failNextRegistration = true
+        fixture.controller.start()
+        XCTAssertNotNil(fixture.controller.registrationError)
+        XCTAssertNil(fixture.controller.registeredShortcut)
+        XCTAssertTrue(fixture.controller.replace(with: .default))
+        XCTAssertEqual(fixture.controller.registeredShortcut, .default)
+        XCTAssertNil(fixture.controller.registrationError)
+        XCTAssertEqual(fixture.registrar.events, [.register(.default), .register(.default)])
+    }
+
+    @MainActor
     func testInvalidShortcutNeverReachesRegistrar() {
         let fixture = HotKeyFixture(initial: .default)
         fixture.controller.start()

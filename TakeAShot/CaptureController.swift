@@ -399,22 +399,15 @@ final class CapturePipeline {
         options: CaptureOptions,
         frozenImage: CGImage?
     ) async throws -> CapturedImage {
-        if let frozenImage {
-            let cropRect = CaptureGeometry.cropRectForAreaSelection(
-                selection.rect,
-                display: selection.display,
-                imagePixelSize: PixelSize(width: frozenImage.width, height: frozenImage.height)
+        if let frozenImage, let cropped = selection.crop(snapshot: frozenImage) {
+            return CapturedImage(
+                id: UUID(),
+                kind: .area,
+                title: "Area capture",
+                createdAt: .now,
+                image: cropped,
+                pixelSize: PixelSize(width: cropped.width, height: cropped.height)
             )
-            if cropRect.width > 0, cropRect.height > 0, let cropped = frozenImage.cropping(to: cropRect) {
-                return CapturedImage(
-                    id: UUID(),
-                    kind: .area,
-                    title: "Area capture",
-                    createdAt: .now,
-                    image: cropped,
-                    pixelSize: PixelSize(width: cropped.width, height: cropped.height)
-                )
-            }
         }
         return try await capturer.captureArea(
             selection.rect,
@@ -580,7 +573,7 @@ final class ScreenCaptureController: CaptureIntentHandling {
         }
 
         let screens = NSScreen.screens.compactMap { screen -> (NSScreen, DisplayGeometry)? in
-            guard let display = displayGeometry(for: screen) else { return nil }
+            guard let display = DisplayGeometry(screen: screen) else { return nil }
             return (screen, display)
         }
         guard !screens.isEmpty else {
@@ -655,13 +648,7 @@ final class ScreenCaptureController: CaptureIntentHandling {
                 }
             )
         }
-        // Accessory (menu-bar) apps only get real key-window/keyboard focus once
-        // NSApp itself is active. Activating after order-front leaves the overlay
-        // visually frontmost but never actually key, so Return/Esc are silently
-        // dropped. Activate first, then order front and take key.
-        NSApp.activate(ignoringOtherApps: true)
-        overlayWindows.forEach { $0.orderFrontRegardless() }
-        overlayWindows.first(where: { $0.frame.contains(NSEvent.mouseLocation) })?.makeKey()
+        SelectionOverlayWindow.present(overlayWindows)
     }
 
     func beginWindowPicker(options: CaptureOptions) {
@@ -719,7 +706,7 @@ final class ScreenCaptureController: CaptureIntentHandling {
         }
         guard
             let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }),
-            let display = displayGeometry(for: screen)
+            let display = DisplayGeometry(screen: screen)
         else {
             presentCaptureError(CaptureError.sourceUnavailable)
             operationScope.finish(token)
@@ -824,7 +811,7 @@ final class ScreenCaptureController: CaptureIntentHandling {
         }
 
         let screens = NSScreen.screens.compactMap { screen -> (NSScreen, DisplayGeometry)? in
-            guard let display = displayGeometry(for: screen) else { return nil }
+            guard let display = DisplayGeometry(screen: screen) else { return nil }
             return (screen, display)
         }
         guard !screens.isEmpty else {
@@ -841,7 +828,7 @@ final class ScreenCaptureController: CaptureIntentHandling {
                 screen: screen,
                 display: display,
                 snapshot: nil,
-                allowsQuickAnnotation: false,
+                mode: .manualScroll,
                 onSelection: { [weak self] selection, _, _ in
                     guard let self, self.operationScope.isCurrent(token) else { return }
                     self.beginManualScrollSession(
@@ -878,9 +865,7 @@ final class ScreenCaptureController: CaptureIntentHandling {
                 }
             )
         }
-        NSApp.activate(ignoringOtherApps: true)
-        overlayWindows.forEach { $0.orderFrontRegardless() }
-        overlayWindows.first(where: { $0.frame.contains(NSEvent.mouseLocation) })?.makeKey()
+        SelectionOverlayWindow.present(overlayWindows)
     }
 
     /// PLAN.md §3: target resolution → awaited seed transaction (before any HUD/border) → session
@@ -1243,18 +1228,33 @@ final class ScreenCaptureController: CaptureIntentHandling {
         return scheduledCompletion
     }
 
-    private func displayGeometry(for screen: NSScreen) -> DisplayGeometry? {
+    private func presentCaptureError(_ error: Error) {
+        reporter?.captureFailed(error)
+    }
+}
+
+extension DisplayGeometry {
+    @MainActor
+    init?(screen: NSScreen) {
         let key = NSDeviceDescriptionKey("NSScreenNumber")
         guard let number = screen.deviceDescription[key] as? NSNumber else { return nil }
-        return DisplayGeometry(
+        self.init(
             id: CGDirectDisplayID(number.uint32Value),
             frame: screen.frame,
             scale: screen.backingScaleFactor
         )
     }
+}
 
-    private func presentCaptureError(_ error: Error) {
-        reporter?.captureFailed(error)
+extension AreaSelection {
+    func crop(snapshot: CGImage) -> CGImage? {
+        let pixels = CaptureGeometry.cropRectForAreaSelection(
+            rect,
+            display: display,
+            imagePixelSize: PixelSize(width: snapshot.width, height: snapshot.height)
+        )
+        guard !pixels.isEmpty else { return nil }
+        return snapshot.cropping(to: pixels)
     }
 }
 
@@ -1282,18 +1282,28 @@ final class AppCapturePublisher: CapturePublishing, CaptureOperationReporting {
     }
 }
 
+@MainActor
+enum AppClipboard {
+    static func write(_ value: any NSPasteboardWriting) throws {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([value]) else {
+            throw CaptureError.captureFailed("Could not write to the clipboard. Try copying again.")
+        }
+    }
+}
+
 struct LiveAppCaptureExporter: AppCaptureExporting {
     private let renderService = DetachedAnnotationRenderService()
 
     func copy(capture: CapturedImage, document: AnnotationDocument) async throws {
         let rendered = try await renderService.render(capture: capture, document: document)
-        await MainActor.run {
+        try await MainActor.run {
             let image = NSImage(
                 cgImage: rendered,
                 size: CGSize(width: rendered.width, height: rendered.height)
             )
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.writeObjects([image])
+            try AppClipboard.write(image)
         }
     }
 
@@ -1383,9 +1393,8 @@ struct LiveAppCaptureExporter: AppCaptureExporting {
     }
 
     func copyFile(at url: URL) async throws {
-        await MainActor.run {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.writeObjects([url as NSURL])
+        try await MainActor.run {
+            try AppClipboard.write(url as NSURL)
         }
     }
 
@@ -1458,7 +1467,7 @@ final class SelectionOverlayWindow: NSWindow {
         screen: NSScreen,
         display: DisplayGeometry,
         snapshot: CGImage?,
-        allowsQuickAnnotation: Bool = true,
+        mode: SelectionOverlayView.Mode = .screenshot,
         onSelection: @escaping (AreaSelection, PendingAnnotationPayload, CGImage?) -> Void,
         onCancel: @escaping () -> Void,
         onFullScreen: @escaping (CGDirectDisplayID) -> Void,
@@ -1469,7 +1478,7 @@ final class SelectionOverlayWindow: NSWindow {
             frame: CGRect(origin: .zero, size: screen.frame.size),
             display: display,
             snapshot: snapshot,
-            allowsQuickAnnotation: allowsQuickAnnotation
+            mode: mode
         )
         overlayView = view
         view.onSelection = onSelection
@@ -1501,9 +1510,21 @@ final class SelectionOverlayWindow: NSWindow {
     }
 
     override var canBecomeKey: Bool { true }
+
+    static func present(_ windows: [SelectionOverlayWindow]) {
+        // Activate the menu-bar app first so Return and Esc reach the overlay.
+        NSApp.activate(ignoringOtherApps: true)
+        windows.forEach { $0.orderFrontRegardless() }
+        let underPointer = windows.first { $0.frame.contains(NSEvent.mouseLocation) }
+        (underPointer ?? windows.first)?.makeKey()
+    }
 }
 
 final class SelectionOverlayView: NSView, NSTextFieldDelegate {
+    enum Mode {
+        case screenshot, manualScroll, textSniper
+    }
+
     var onSelection: ((AreaSelection, PendingAnnotationPayload, CGImage?) -> Void)?
     var onCancel: (() -> Void)?
     var onFullScreen: (() -> Void)?
@@ -1516,12 +1537,8 @@ final class SelectionOverlayView: NSView, NSTextFieldDelegate {
     /// desktop pixels — `nil` when the snapshot capture failed (falls back to the pre-freeze,
     /// fully-transparent overlay). Pixel-sized; `draw(_:)` scales it into `bounds` (points).
     private let snapshot: CGImage?
-    /// `false` for the Manual Scroll Capture intent (PLAN.md §2): annotation coordinates would be
-    /// meaningless against a not-yet-known tall stitched canvas, so the Quick Annotation toolbar
-    /// never appears and `activeTool` can never leave `.select` — the toolbar's `onSelectTool` and
-    /// the 1-9 number-key shortcuts are the only things that ever change it, and both are gated on
-    /// this flag.
-    private let allowsQuickAnnotation: Bool
+    private let mode: Mode
+    private var allowsQuickAnnotation: Bool { mode == .screenshot }
 
     private enum DragMode {
         case none
@@ -1585,10 +1602,10 @@ final class SelectionOverlayView: NSView, NSTextFieldDelegate {
         activeTool == .select ? Self.handleHitTolerance : Self.drawingHandleHitTolerance
     }
 
-    init(frame: NSRect, display: DisplayGeometry, snapshot: CGImage?, allowsQuickAnnotation: Bool = true) {
+    init(frame: NSRect, display: DisplayGeometry, snapshot: CGImage?, mode: Mode = .screenshot) {
         self.display = display
         self.snapshot = snapshot
-        self.allowsQuickAnnotation = allowsQuickAnnotation
+        self.mode = mode
         super.init(frame: frame)
         // Layer-backed for AppKit drawing. Note this does NOT make `CGContext.makeImage()` succeed
         // inside `draw(_:)` — it returns nil here regardless (confirmed root cause of the live blur
@@ -1634,7 +1651,7 @@ final class SelectionOverlayView: NSView, NSTextFieldDelegate {
             NSColor.systemBlue.setStroke()
             path.stroke()
 
-            drawHandles(for: selection)
+            if mode != .textSniper { drawHandles(for: selection) }
             drawSelectionBadge(for: selection)
             drawDoneBadge(for: selection)
             drawDraftItems(clippingTo: selection)
@@ -1741,8 +1758,13 @@ final class SelectionOverlayView: NSView, NSTextFieldDelegate {
         currentPoint = point
 
         if case .creating = dragMode {
-            let wasUncommitted = committedRect == nil
-            if let rect = selectionRect, rect.width > Self.minimumSelectionSize, rect.height > Self.minimumSelectionSize {
+            let rect = mode == .textSniper ? selectionRect?.intersection(bounds) : selectionRect
+            if let rect, rect.width > Self.minimumSelectionSize, rect.height > Self.minimumSelectionSize {
+                if mode == .textSniper {
+                    confirm(rect)
+                    return
+                }
+                let wasUncommitted = committedRect == nil
                 committedRect = rect
                 if wasUncommitted { onSelectionCommitted?() }
             }
@@ -1768,6 +1790,12 @@ final class SelectionOverlayView: NSView, NSTextFieldDelegate {
             return
         }
         if input != .escapeKey { disarmCancel() }
+        if mode == .textSniper {
+            // A drag is the whole interaction. Never copy a full display by accident mid-drag.
+            if input == .escapeKey { onCancel?() }
+            if input == .returnKey, case .none = dragMode { onFullScreen?() }
+            return
+        }
         switch SelectionOverlayPrecedence.action(
             for: input,
             isFieldEditorActive: fieldEditor != nil,
@@ -2297,9 +2325,20 @@ final class SelectionOverlayView: NSView, NSTextFieldDelegate {
             )
             return
         }
-        let message = committedRect != nil
-            ? "Drag handles to resize   |   1-9: tools   |   Return or double-click: capture   |   Esc twice: cancel"
-            : "Drag to capture a slice   |   Return: whole screen   |   Esc: cancel"
+        let message: String
+        switch mode {
+        case .textSniper:
+            guard selectionRect == nil else { return }
+            message = "Text Sniper   |   Drag to copy text   |   Return: whole screen   |   Esc: cancel"
+        case .manualScroll:
+            message = committedRect != nil
+                ? "Drag handles to resize   |   Return or double-click: start scrolling   |   Esc twice: cancel"
+                : "Drag to select a scroll area   |   Return: whole screen   |   Esc: cancel"
+        case .screenshot:
+            message = committedRect != nil
+                ? "Drag handles to resize   |   1-9: tools   |   Return or double-click: capture   |   Esc twice: cancel"
+                : "Drag to capture a slice   |   Return: whole screen   |   Esc: cancel"
+        }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 22, weight: .semibold),
             .foregroundColor: NSColor.white
@@ -2333,7 +2372,8 @@ final class SelectionOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func drawDoneBadge(for selection: CGRect) {
-        let message = committedRect != nil ? "Return or double-click to capture" : "Release to adjust"
+        let message = mode == .textSniper ? "Release to copy text"
+            : (committedRect != nil ? "Return or double-click to capture" : "Release to adjust")
         drawBadge(
             message,
             at: CGPoint(x: selection.midX, y: max(selection.minY - 28, bounds.minY + 28)),

@@ -27,6 +27,11 @@ struct ShortcutPreference: Codable, Equatable, Sendable {
         return KeyEquivalent(character)
     }
 
+    var menuShortcut: KeyboardShortcut? {
+        guard let character = ShortcutKeyMapping.charactersByKeyCode[keyCode] else { return nil }
+        return KeyboardShortcut(KeyEquivalent(character), modifiers: eventModifiers)
+    }
+
     var eventModifiers: SwiftUI.EventModifiers {
         var result: SwiftUI.EventModifiers = []
         if modifiers & UInt32(controlKey) != 0 { result.insert(.control) }
@@ -39,6 +44,8 @@ struct ShortcutPreference: Codable, Equatable, Sendable {
 
 enum ShortcutAction: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case captureGlobal
+    case textSniper
+    case colorPicker
     case area
     case window
     case fullscreen
@@ -52,9 +59,18 @@ enum ShortcutAction: String, CaseIterable, Codable, Hashable, Identifiable, Send
         self == .captureGlobal ? "captureShortcut" : "shortcut.\(rawValue)"
     }
 
+    func conflict(
+        with proposed: ShortcutPreference,
+        bindings: [ShortcutAction: ShortcutPreference]
+    ) -> ShortcutAction? {
+        Self.allCases.first { $0 != self && bindings[$0] == proposed }
+    }
+
     var displayLabel: String {
         switch self {
         case .captureGlobal: return "Global capture"
+        case .textSniper: return "Text Sniper"
+        case .colorPicker: return "Color Picker"
         case .area: return "Area"
         case .window: return "Window"
         case .fullscreen: return "Fullscreen"
@@ -67,6 +83,12 @@ enum ShortcutAction: String, CaseIterable, Codable, Hashable, Identifiable, Send
     var defaultPreference: ShortcutPreference {
         switch self {
         case .captureGlobal: return .default
+        case .textSniper: return ShortcutPreference(
+            keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(controlKey | optionKey | cmdKey)
+        )
+        case .colorPicker: return ShortcutPreference(
+            keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(controlKey | optionKey | cmdKey)
+        )
         case .area: return ShortcutPreference(
             keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(controlKey | optionKey)
         )
@@ -90,7 +112,7 @@ enum ShortcutAction: String, CaseIterable, Codable, Hashable, Identifiable, Send
 }
 
 struct ShortcutPreferenceStore {
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let key: String
     private let defaultPreference: ShortcutPreference
 
@@ -116,16 +138,16 @@ struct ShortcutPreferenceStore {
 }
 
 /// Persists and publishes a shortcut per capture mode (area, window,
-/// fullscreen, scrolling, record). The global capture shortcut is not
-/// managed here — it remains owned by `HotKeyController`, which is the
-/// single source of truth for the Carbon-registered global hotkey.
+/// fullscreen, scrolling, record). Global shortcuts use HotKeyController.
 @MainActor
 final class ShortcutPreferencesStore: ObservableObject {
     @Published private(set) var preferences: [ShortcutAction: ShortcutPreference]
 
     private var stores: [ShortcutAction: ShortcutPreferenceStore]
 
-    static let managedActions = ShortcutAction.allCases.filter { $0 != .captureGlobal }
+    nonisolated static let managedActions: [ShortcutAction] = [
+        .area, .window, .fullscreen, .scrolling, .scrollingManual, .record
+    ]
 
     init(defaults: UserDefaults = .standard) {
         var stores: [ShortcutAction: ShortcutPreferenceStore] = [:]

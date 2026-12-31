@@ -2,6 +2,15 @@ import AppKit
 import XCTest
 @testable import TakeAShot
 
+// Most state-machine fakes do not provide image storage.
+extension AppLibraryServing {
+    func persist(
+        image: CapturedImage, annotations: AnnotationDocument?, renderedImage: CGImage?
+    ) async throws -> CaptureRecord {
+        throw CocoaError(.featureUnsupported)
+    }
+}
+
 enum TestImage {
     static func solid(width: Int, height: Int, color: NSColor) throws -> CGImage {
         let colorSpace = CGColorSpaceCreateDeviceRGB()

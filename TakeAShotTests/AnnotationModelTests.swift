@@ -2889,6 +2889,7 @@ private actor OutOfOrderSearchLibrary: AppLibraryServing {
     }
 
     func search(_ query: String) async -> [CaptureRecord] {
+        if query.isEmpty { return [] }
         twoSearches.fulfill()
         return await withCheckedContinuation { continuations[query] = $0 }
     }

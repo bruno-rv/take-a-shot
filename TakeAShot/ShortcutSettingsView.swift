@@ -4,6 +4,8 @@ import SwiftUI
 
 struct ShortcutSettingsView<Registrar: HotKeyRegistering>: View {
     @ObservedObject var controller: HotKeyController<Registrar>
+    @ObservedObject var textSniper: HotKeyController<Registrar>
+    @ObservedObject var colorPicker: HotKeyController<Registrar>
     @ObservedObject var preferencesStore: ShortcutPreferencesStore
 
     @State private var recordingAction: ShortcutAction?
@@ -13,11 +15,9 @@ struct ShortcutSettingsView<Registrar: HotKeyRegistering>: View {
     var body: some View {
         Form {
             Section("Global") {
-                shortcutRow(
-                    for: .captureGlobal,
-                    current: controller.currentShortcut,
-                    onShortcut: acceptGlobal
-                )
+                globalRow(.captureGlobal, controller)
+                globalRow(.textSniper, textSniper)
+                globalRow(.colorPicker, colorPicker)
             }
 
             Section("Capture modes") {
@@ -41,7 +41,7 @@ struct ShortcutSettingsView<Registrar: HotKeyRegistering>: View {
         }
         .formStyle(.grouped)
         .padding()
-        .frame(width: 420)
+        .frame(width: 420, height: 560)
     }
 
     @ViewBuilder
@@ -81,13 +81,26 @@ struct ShortcutSettingsView<Registrar: HotKeyRegistering>: View {
         }
     }
 
-    private func acceptGlobal(_ shortcut: ShortcutPreference?) {
+    @ViewBuilder
+    private func globalRow(_ action: ShortcutAction, _ hotKey: HotKeyController<Registrar>) -> some View {
+        shortcutRow(for: action, current: hotKey.currentShortcut) {
+            acceptGlobal($0, for: action, controller: hotKey)
+        }
+        if let error = hotKey.registrationError {
+            Text(error.localizedDescription).font(.footnote).foregroundStyle(.red)
+        }
+    }
+
+    private func acceptGlobal(
+        _ shortcut: ShortcutPreference?, for action: ShortcutAction, controller: HotKeyController<Registrar>
+    ) {
         guard let shortcut else {
             reject()
             return
         }
+        guard isAvailable(shortcut, for: action) else { return }
         if controller.replace(with: shortcut) {
-            accept(shortcut, label: ShortcutAction.captureGlobal.displayLabel)
+            accept(shortcut, label: action.displayLabel)
         } else {
             announcementIsError = true
             announcement = controller.registrationError?.localizedDescription
@@ -100,12 +113,24 @@ struct ShortcutSettingsView<Registrar: HotKeyRegistering>: View {
             reject()
             return
         }
+        guard isAvailable(shortcut, for: action) else { return }
         if preferencesStore.save(shortcut, for: action) {
             accept(shortcut, label: action.displayLabel)
         } else {
             announcementIsError = true
             announcement = "Shortcut rejected. Choose another shortcut."
         }
+    }
+
+    private func isAvailable(_ shortcut: ShortcutPreference, for action: ShortcutAction) -> Bool {
+        var bindings = preferencesStore.preferences
+        bindings[.captureGlobal] = controller.currentShortcut
+        bindings[.textSniper] = textSniper.currentShortcut
+        bindings[.colorPicker] = colorPicker.currentShortcut
+        guard let conflict = action.conflict(with: shortcut, bindings: bindings) else { return true }
+        announcementIsError = true
+        announcement = "\(shortcut.displayName) is assigned to \(conflict.displayLabel). Choose another shortcut."
+        return false
     }
 
     private func accept(_ shortcut: ShortcutPreference, label: String) {
@@ -121,10 +146,16 @@ struct ShortcutSettingsView<Registrar: HotKeyRegistering>: View {
 
     private func resetToDefaults() {
         recordingAction = nil
-        _ = controller.replace(with: ShortcutAction.captureGlobal.defaultPreference)
+        let results = [
+            controller.replace(with: ShortcutAction.captureGlobal.defaultPreference),
+            textSniper.replace(with: ShortcutAction.textSniper.defaultPreference),
+            colorPicker.replace(with: ShortcutAction.colorPicker.defaultPreference)
+        ]
         preferencesStore.resetToDefaults()
-        announcementIsError = false
-        announcement = "Shortcuts reset to defaults."
+        announcementIsError = results.contains(false)
+        announcement = announcementIsError
+            ? "Some shortcuts could not be registered. Choose another combination."
+            : "Shortcuts reset to defaults."
     }
 }
 

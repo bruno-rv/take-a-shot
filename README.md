@@ -26,6 +26,50 @@ Run the automated macOS test suite before launching the app with:
 The verification command exits without launching the app if the build or tests
 fail. The script also supports `--debug`, `--logs`, and `--telemetry`.
 
+## Menu bar tools
+
+Open the Take a Shot camera icon to use any of the four tools. The global
+shortcuts can be changed in **Settings**.
+
+| Tool | Default shortcut | How it works |
+| --- | --- | --- |
+| Text Sniper | ⌃⌥⌘T | Drag across text and release to copy it. Return reads the whole display. Esc cancels. |
+| Color Picker | ⌃⌥⌘C | Click a pixel to copy its color. Esc cancels. Choose HEX, RGB or HSL under **Color Format**. |
+| Clipboard History | Menu bar | Click an item to copy it again, or choose from the five most recent library captures. |
+| Screenshot Composer | Menu bar or **Library → Compose** | Combine 2–24 screenshots in a row, column or grid. |
+
+**Text Sniper** uses on-device Vision OCR with automatic language detection.
+It requires Screen Recording permission. The selection stays in memory and
+is discarded after recognition. If no text is detected, the clipboard stays
+unchanged. **Color Picker** remembers the selected sRGB output format, with
+HEX as the default.
+
+**Clipboard History** keeps up to ten distinct successful copies made in
+Take a Shot during this session. It includes screenshots, recording file
+references, recognized text and sampled colors. It never reads other apps’
+clipboard contents. The history menu shows a short preview of copied text.
+An image in history reuses the crop and annotations it had when copied.
+**Copy Recent Capture** uses the latest saved edits. Deleting a capture
+removes its history entries. **Clear Clipboard History** clears the list
+without changing the current system clipboard or deleting library items.
+Quitting also clears the list.
+
+### Compose a screenshot
+
+1. Select **Screenshot Composer** from the menu bar or **Compose** in the
+   editor’s Library. Search for images by title, recognized text or tag.
+2. Click images to add them. Use the up and down arrows to reorder them or
+   the minus button to remove one. Recordings are excluded.
+3. Choose **Horizontal**, **Vertical** or **Grid** and preview the result.
+   Set spacing from 0 to 64 pixels. Empty space is transparent.
+4. Choose **Create Screenshot** to open the result as a new library image.
+   The original captures remain editable. Their current crops and annotations
+   are baked into the new image, which can receive its own annotations.
+
+The composer preserves native pixel dimensions. Each input and the resulting
+canvas must fit within 32,768 pixels per side and 128 MiB at four bytes per
+pixel. Use PNG to preserve transparency.
+
 ## Capture screenshots
 
 Use the capture rail to choose a mode, configure the cursor, desktop-window,

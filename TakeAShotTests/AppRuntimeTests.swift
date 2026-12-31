@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import XCTest
 @testable import TakeAShot
 
@@ -140,12 +141,46 @@ final class AppRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testRuntimeStartsHotKeyControllerExactlyOnce() {
+    func testRuntimeRegistersEachGlobalShortcutExactlyOnce() {
         let fixture = RuntimeFixture()
 
-        XCTAssertEqual(fixture.registrar.registrationCount, 1)
+        XCTAssertEqual(fixture.registrar.registrationCount, 3)
         fixture.runtime.start()
-        XCTAssertEqual(fixture.registrar.registrationCount, 1)
+        XCTAssertEqual(fixture.registrar.registrationCount, 3)
+    }
+
+    @MainActor
+    func testToolShortcutsAndColorPreferenceRemainIndependent() throws {
+        let runtime = RuntimeFixture().runtime
+        XCTAssertEqual(runtime.textSniperHotKey.currentShortcut.displayName, "⌃⌥⌘T")
+        XCTAssertEqual(runtime.colorPickerHotKey.currentShortcut.displayName, "⌃⌥⌘C")
+        let custom = ShortcutPreference(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(controlKey | optionKey))
+        XCTAssertTrue(runtime.textSniperHotKey.replace(with: custom))
+        let defaults = runtime.shortcutStore.defaults
+        XCTAssertEqual(ShortcutPreferenceStore(defaults: defaults, key: "shortcut.textSniper").load(), custom)
+        XCTAssertEqual(runtime.colorPickerHotKey.currentShortcut, ShortcutAction.colorPicker.defaultPreference)
+        XCTAssertEqual(runtime.hotKeyController.currentShortcut, .default)
+        XCTAssertEqual(runtime.colorFormat, .hex)
+        runtime.colorFormat = .hsl
+        XCTAssertEqual(defaults.string(forKey: "colorPickerFormat"), "HSL")
+    }
+
+    @MainActor
+    func testComposerOpensEditorAndBlocksConflictingGlobalCaptures() {
+        var events: [RuntimeEvent] = []
+        let fixture = RuntimeFixture(
+            dismissPanel: { events.append(.dismissPanel) },
+            captureArea: { events.append(.captureArea) },
+            activateApp: { events.append(.activateApp) }
+        )
+        fixture.sceneActions.openEditor = { events.append(.openEditor) }
+        fixture.runtime.openComposer()
+        fixture.runtime.beginAreaCapture()
+        XCTAssertTrue(fixture.runtime.appState.isComposerPresented)
+        XCTAssertFalse(fixture.runtime.appState.canStartRecording)
+        XCTAssertEqual(events, [.dismissPanel, .activateApp, .openEditor])
+        fixture.runtime.appState.isComposerPresented = false
+        XCTAssertTrue(fixture.runtime.appState.canStartCapture)
     }
 
     func testRecordingUsagePlistMarksApplicationAsUIElement() throws {

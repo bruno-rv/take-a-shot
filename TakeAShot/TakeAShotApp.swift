@@ -63,6 +63,8 @@ struct TakeAShotApp: App {
         Settings {
             ShortcutSettingsView(
                 controller: runtime.hotKeyController,
+                textSniper: runtime.textSniperHotKey,
+                colorPicker: runtime.colorPickerHotKey,
                 preferencesStore: runtime.shortcutPreferencesStore
             )
         }

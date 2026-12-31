@@ -11,24 +11,20 @@ protocol OCRRecognizing: Sendable {
 
 struct VisionOCRService: OCRRecognizing {
     func recognizeText(in image: CGImage) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let request = VNRecognizeTextRequest { request, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-                    let text = (request.results as? [VNRecognizedTextObservation])?
+                // perform() is synchronous and can both invoke a completion handler and throw.
+                // Read the results after it returns so there's only one path to resume the task.
+                continuation.resume(with: Result {
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = .accurate
+                    request.automaticallyDetectsLanguage = true
+                    try VNImageRequestHandler(cgImage: image).perform([request])
+                    return request.results?
                         .compactMap { $0.topCandidates(1).first?.string }
                         .joined(separator: "\n") ?? ""
-                    continuation.resume(returning: text)
-                }
-                request.recognitionLevel = .accurate
-                do {
-                    try VNImageRequestHandler(cgImage: image).perform([request])
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+                })
             }
         }
     }

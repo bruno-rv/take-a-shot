@@ -375,7 +375,7 @@ final class ManualScrollSessionTests: XCTestCase {
             frame: CGRect(x: 0, y: 0, width: 400, height: 300),
             display: display,
             snapshot: nil,
-            allowsQuickAnnotation: false
+            mode: .manualScroll
         )
         Self.commitDrag(on: manualView, from: CGPoint(x: 40, y: 40), to: CGPoint(x: 240, y: 200))
         XCTAssertFalse(manualView.isQuickAnnotationToolbarVisible)

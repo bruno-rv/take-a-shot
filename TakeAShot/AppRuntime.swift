@@ -2,6 +2,11 @@ import AppKit
 import Combine
 import Foundation
 
+enum ScreenTool: String {
+    case textSniper = "Text Sniper"
+    case colorPicker = "Color Picker"
+}
+
 @MainActor
 protocol RuntimeErrorPresenting: AnyObject {
     func present(
@@ -78,6 +83,12 @@ final class AppSceneActions {
 final class AppRuntime<Registrar: HotKeyRegistering>: ObservableObject {
     let appState: AppState
     let hotKeyController: HotKeyController<Registrar>
+    private(set) lazy var textSniperHotKey = toolShortcut(.textSniper, tool: .textSniper)
+    private(set) lazy var colorPickerHotKey = toolShortcut(.colorPicker, tool: .colorPicker)
+    @Published var colorFormat: PickerColorFormat {
+        didSet { shortcutStore.defaults.set(colorFormat.rawValue, forKey: "colorPickerFormat") }
+    }
+    private let copyNotice = CopyNotice()
     let postCapturePanel: PostCapturePanelCoordinator
     let shortcutStore: ShortcutPreferenceStore
     let shortcutPreferencesStore: ShortcutPreferencesStore
@@ -111,6 +122,8 @@ final class AppRuntime<Registrar: HotKeyRegistering>: ObservableObject {
         self.hotKeyController = hotKeyController
         self.postCapturePanel = postCapturePanel
         self.shortcutStore = shortcutStore
+        colorFormat = shortcutStore.defaults.string(forKey: "colorPickerFormat")
+            .flatMap(PickerColorFormat.init(rawValue:)) ?? .hex
         self.shortcutPreferencesStore = shortcutPreferencesStore ?? ShortcutPreferencesStore()
         self.sceneActions = sceneActions
         self.dismissPanel = dismissPanel ?? { postCapturePanel.dismiss() }
@@ -144,9 +157,47 @@ final class AppRuntime<Registrar: HotKeyRegistering>: ObservableObject {
 
     func start() {
         hotKeyController.start()
+        textSniperHotKey.start()
+        colorPickerHotKey.start()
+    }
+
+    private func toolShortcut(_ action: ShortcutAction, tool: ScreenTool) -> HotKeyController<Registrar> {
+        HotKeyController(
+            registrar: hotKeyController.registrar,
+            store: ShortcutPreferenceStore(
+                defaults: shortcutStore.defaults, key: action.storageKey,
+                defaultPreference: action.defaultPreference
+            ),
+            action: { [weak self] in self?.beginTool(tool) }
+        )
+    }
+
+    func beginTool(_ tool: ScreenTool) {
+        guard appState.canStartCapture else { return }
+        dismissPanel()
+        copyNotice.dismiss()
+        Task { [weak self] in
+            guard let self else { return }
+            let message = await appState.runScreenTool(tool) {
+                switch tool {
+                case .textSniper: return try await TextSniper.run()
+                case .colorPicker: return try await ScreenColorPicker.run(format: self.colorFormat)
+                }
+            }
+            if let message { copyNotice.show(message) }
+        }
+    }
+
+    func openComposer() {
+        guard appState.canStartCapture else { return }
+        dismissPanel()
+        openEditor()
+        appState.isComposerPresented = true
     }
 
     func beginAreaCapture() {
+        guard appState.canStartCapture else { return }
+        copyNotice.dismiss()
         dismissPanel()
         captureArea()
     }
@@ -187,10 +238,10 @@ final class AppRuntime<Registrar: HotKeyRegistering>: ObservableObject {
             }
             errorPresenter.present(
                 error,
-                recovery: { [weak appState] in
+                recovery: { [weak appState = self.appState] in
                     appState?.performPresentedErrorRecovery()
                 },
-                dismiss: { [weak appState] in
+                dismiss: { [weak appState = self.appState] in
                     appState?.dismissPresentedError()
                 }
             )

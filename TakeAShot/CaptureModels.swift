@@ -2,7 +2,9 @@ import CoreGraphics
 import Foundation
 
 enum CaptureKind: String, Codable, Sendable {
-    case area, window, display, scrolling, video, gif
+    case area, window, display, scrolling, composition, video, gif
+
+    var isRecording: Bool { self == .video || self == .gif }
 }
 
 enum ExportFormat: String, CaseIterable, Sendable {

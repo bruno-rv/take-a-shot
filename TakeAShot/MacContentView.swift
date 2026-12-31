@@ -78,6 +78,15 @@ struct MacContentView<Registrar: HotKeyRegistering>: View {
             .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $appState.isComposerPresented) {
+            ScreenshotComposerView(
+                records: appState.libraryRecords,
+                search: appState.compositionMatches,
+                loadImage: appState.imageForComposition,
+                onCreate: appState.saveComposition
+            )
+            .environmentObject(appState)
+        }
     }
 
     private var shortcutGuidance: CaptureShortcutGuidance {
@@ -591,7 +600,11 @@ struct MacInspector: View {
                             .font(.headline.weight(.bold))
                     }
                     Spacer()
-                    Image(systemName: "photo.stack")
+                    Button("Compose", systemImage: "square.grid.2x2") {
+                        appState.isComposerPresented = true
+                    }
+                    .disabled(!appState.canStartCapture)
+                    .help("Combine multiple screenshots")
                 }
 
                 TextField(
@@ -839,7 +852,7 @@ private struct LibraryRecordRow: View {
     }
 }
 
-private struct LibraryThumbnail: View {
+struct LibraryThumbnail: View {
     @EnvironmentObject private var appState: AppState
     let recordID: UUID
     @State private var image: NSImage?
