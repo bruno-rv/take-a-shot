@@ -126,6 +126,22 @@ final class SmartSearchTests: XCTestCase {
         XCTAssertTrue(missingApplication.isEmpty)
     }
 
+    func testLiteralSearchFindsGeneratedTitleWithoutReplacingOriginalTitle() async {
+        let original = fixture(title: "Window title", text: "Body")
+        let document = SmartSearchDocument(
+            record: original.record,
+            metadata: SmartSearchMetadata(title: "Generated semantic title")
+        )
+        let results = await SmartSearchEngine(
+            embeddingProvider: TestEmbeddingProvider { _, _ in nil }
+        ).search(
+            .init(text: "Generated semantic title", mode: .literalOnly),
+            in: [document]
+        )
+        XCTAssertEqual(results.map(\.record.title), ["Window title"])
+        XCTAssertEqual(results.first?.matches.first?.snippet, "Generated semantic title")
+    }
+
     func testCollectionsCountUniqueRecordsAndExposeFilterQueries() {
         let one = fixture(title: "One", text: "", tags: ["project:Atlas", "finance"])
         let two = fixture(title: "Two", text: "", tags: ["project:Atlas", "finance"])

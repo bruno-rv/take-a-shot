@@ -179,6 +179,44 @@ final class IntelligenceStoreTests: XCTestCase {
         XCTAssertTrue(all.isEmpty)
     }
 
+    func testDeleteRemovesOriginalWhenAnalysisIndexHasNewerSchema() async throws {
+        let root = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CaptureLibraryStore(rootURL: root, ocr: LegacyText())
+        let capture = try sampleCapture()
+        let record = try await store.persist(image: capture)
+        await store.cancelPendingOCR()
+
+        let analysisURL = root.appendingPathComponent(IntelligenceStore.filename)
+        var connection: OpaquePointer?
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(
+            sqlite3_open_v2(
+                analysisURL.path,
+                &connection,
+                SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+                nil
+            ),
+            SQLITE_OK
+        )
+        XCTAssertEqual(
+            sqlite3_exec(connection, "PRAGMA user_version = 999", nil, nil, nil),
+            SQLITE_OK
+        )
+        let originalURL = root.appendingPathComponent(record.originalFilename)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: originalURL.path))
+
+        try await store.delete(id: capture.id)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalURL.path))
+        let records = try JSONDecoder().decode(
+            [CaptureRecord].self,
+            from: Data(contentsOf: root.appendingPathComponent("index.json"))
+        )
+        XCTAssertTrue(records.isEmpty)
+        XCTAssertEqual(try scalar("PRAGMA user_version", url: analysisURL), 999)
+    }
+
     func testUnsafeIndexPathCannotWriteThroughSymbolicLink() async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

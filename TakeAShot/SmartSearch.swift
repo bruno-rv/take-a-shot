@@ -414,8 +414,14 @@ struct SmartSearchEngine: Sendable {
             return SmartSearchResult(record: document.record, score: 0, matches: [])
         }
         let foldedQuery = fold(text)
-        let fields: [(SmartSearchMatchField, String)] = [
+        var titleFields: [(SmartSearchMatchField, String)] = [
             (.title, document.record.title),
+        ]
+        if !document.metadata.title.isEmpty,
+           fold(document.metadata.title) != fold(document.record.title) {
+            titleFields.append((.title, document.metadata.title))
+        }
+        let fields: [(SmartSearchMatchField, String)] = titleFields + [
             (.kind, document.record.kind.rawValue),
             (.category, document.metadata.category),
             (.summary, document.metadata.summary),

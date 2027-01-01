@@ -226,7 +226,7 @@ enum CaptureSensitiveContent {
     private static let patterns = [
         #"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#,
         #"\b(?:password|passwd|secret|token|api[\s_-]*key|access[\s_-]*token|client[\s_-]*secret|private[\s_-]*key|auth[\s_-]*token|bearer[\s_-]*token|refresh[\s_-]*token|session[\s_-]*token|credentials?|sk|pk)\s*[:=]\s*\S+"#,
-        #"\b(?:sk|pk)-[A-Za-z0-9][A-Za-z0-9_-]{19,}\b|\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}\b|\bglpat-[A-Za-z0-9_-]{20,}\b|\bxox[baprs]-[A-Za-z0-9-]{20,}\b|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{20,}\b|\bya29\.[A-Za-z0-9._-]{20,}\b|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b|\b(?:api|access|auth|secret|token|key|sk|pk)[_-][A-Za-z0-9_-]{10,}\b"#
+        #"\b(?:sk|pk)-[A-Za-z0-9][A-Za-z0-9_-]{19,}\b|\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9_-]{10,}\b|\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}\b|\bglpat-[A-Za-z0-9_-]{20,}\b|\bxox[baprs]-[A-Za-z0-9-]{20,}\b|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{20,}\b|\bya29\.[A-Za-z0-9._-]{20,}\b|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"#
     ]
 
     static func containsSensitive(_ value: String) -> Bool {

@@ -1619,7 +1619,12 @@ actor CaptureLibraryStore {
     private func removeAnalysis(for id: UUID) throws {
         let url = try analysisURL()
         if fileManager.fileExists(atPath: url.path) {
-            try withAnalysisStore(url) { try $0.delete(id) }
+            do {
+                try withAnalysisStore(url) { try $0.delete(id) }
+            } catch let error as CocoaError where error.code == .fileReadUnsupportedScheme {
+                // A newer app owns this schema. Preserve it byte-for-byte; the capture
+                // deletion remains authoritative and must not be blocked by derived data.
+            }
         }
         analysis[id] = nil
         failedAnalysis.remove(id)

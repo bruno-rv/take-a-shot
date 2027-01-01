@@ -197,10 +197,13 @@ final class CaptureMetadataTests: XCTestCase {
 
     func testSensitiveTokensAreMaskedBeforeFallbackAndRejectedFromMetadata() async throws {
         let token = "sk-abcdefghijklmnopqrstuvwxyz123456"
-        let text = "Release notes\nAPI key: \(token)\n\(token)\nDashboard deployment"
+        let text = "Release notes\nAPI key: \(token)\n\(token)\nkey-management token-validation\nDashboard deployment"
         let fallbackResult = try await fallback.generate(text: text, sourceTitle: "Area capture")
         let fallbackFields = [fallbackResult.title, fallbackResult.summary] + fallbackResult.tags
-        XCTAssertFalse(fallbackFields.joined(separator: " ").contains(token))
+        let fallbackText = fallbackFields.joined(separator: " ")
+        XCTAssertFalse(fallbackText.contains(token))
+        XCTAssertTrue(fallbackText.contains("key-management"))
+        XCTAssertTrue(fallbackText.contains("token-validation"))
 
         let generator = LocalMetadataGenerator(
             repairingModel: { _, _, _, _, _ in

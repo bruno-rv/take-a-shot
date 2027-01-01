@@ -156,7 +156,7 @@ final class CaptureAssistantWindowController: NSWindowController, NSWindowDelega
     }
 
     func ask() {
-        guard let context = state.context else { return }
+        guard !state.isLoading, let context = state.context else { return }
         cancelWork()
         let request = requestID
         state.setLoading(true)
@@ -336,7 +336,14 @@ private struct CaptureAssistantView: View {
                     .textFieldStyle(.roundedBorder)
                 Button("Ask Screenshot", systemImage: "sparkles", action: controller.ask)
                     .buttonStyle(.borderedProminent)
-                    .disabled(state.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(
+                        state.isLoading
+                            || state.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                if state.isLoading {
+                    ProgressView("Answering…")
+                        .controlSize(.small)
+                }
                 if let answer = state.answer {
                     ScrollView {
                         Text(answer.text)
