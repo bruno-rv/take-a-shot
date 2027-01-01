@@ -121,6 +121,111 @@ final class CaptureAssistantTests: XCTestCase {
         XCTAssertEqual(answer.source, .appleIntelligence)
     }
 
+    func testReasonerRetriesMixedLanguageOutputOnceWithTheSameCitations() async throws {
+        let probe = AssistantRepairProbe()
+        let reasoner = LocalCaptureAssistantReasoner(
+            repairingModel: { _, _, _, repairInstruction in
+                guard let repairInstruction else {
+                    await probe.record(true)
+                    return CaptureAssistantAnswer(
+                        text: "Der Login-Versuch failed because the deployment process returned an error and the operation stopped.",
+                        lineReferences: [1], source: .appleIntelligence, notice: nil
+                    )
+                }
+                await probe.record(false, instruction: repairInstruction.instruction)
+                return CaptureAssistantAnswer(
+                    text: "Der Anmeldeversuch ist fehlgeschlagen, weil die Bereitstellung einen Fehler meldete und der Vorgang beendet wurde.",
+                    lineReferences: [1], source: .appleIntelligence, notice: nil
+                )
+            },
+            languageProvider: { .german }
+        )
+        let lines = [CaptureAssistantTextLine(
+            number: 1,
+            text: "ERROR: Login failed during the Python deployment process and the operation stopped.",
+            bounds: .zero,
+            confidence: 1
+        )]
+
+        let answer = try await reasoner.answer(question: "What failed?", lines: lines)
+
+        let repairCalls = await probe.values
+        XCTAssertEqual(repairCalls, [true, false])
+        XCTAssertTrue(answer.text.contains("fehlgeschlagen"))
+        XCTAssertEqual(answer.lineReferences, [1])
+    }
+
+    func testShortCopiedOCRPhraseIsRewrittenInRequestedLanguage() async throws {
+        let probe = AssistantRepairProbe()
+        let reasoner = LocalCaptureAssistantReasoner(
+            repairingModel: { _, _, _, repairInstruction in
+                guard let repairInstruction else {
+                    await probe.record(true)
+                    return CaptureAssistantAnswer(
+                        text: "Login failed",
+                        lineReferences: [1], source: .appleIntelligence, notice: nil
+                    )
+                }
+                await probe.record(false, instruction: repairInstruction.instruction)
+                return CaptureAssistantAnswer(
+                    text: "Die Anmeldung ist fehlgeschlagen.",
+                    lineReferences: [1], source: .appleIntelligence, notice: nil
+                )
+            },
+            languageProvider: { .german }
+        )
+        let lines = [CaptureAssistantTextLine(
+            number: 1,
+            text: "ERROR: Login failed during deployment.",
+            bounds: .zero,
+            confidence: 1
+        )]
+
+        let answer = try await reasoner.answer(question: "What failed?", lines: lines)
+
+        let repairCalls = await probe.values
+        XCTAssertEqual(repairCalls, [true, false])
+        XCTAssertEqual(answer.source, .appleIntelligence)
+        XCTAssertEqual(answer.text, "Die Anmeldung ist fehlgeschlagen.")
+        XCTAssertEqual(answer.lineReferences, [1])
+    }
+
+    func testRepairCannotChangeValidatedReferencesOrAddDraftInstructions() async throws {
+        let probe = AssistantRepairProbe()
+        let reasoner = LocalCaptureAssistantReasoner(
+            repairingModel: { _, _, _, repairInstruction in
+                guard let repairInstruction else {
+                    await probe.record(true)
+                    return CaptureAssistantAnswer(
+                        text: "Der Login-Versuch failed.",
+                        lineReferences: [1], source: .appleIntelligence, notice: nil
+                    )
+                }
+                await probe.record(false, instruction: repairInstruction.instruction)
+                return CaptureAssistantAnswer(
+                    text: "Der Anmeldeversuch ist fehlgeschlagen.",
+                    lineReferences: [2, 99], source: .appleIntelligence, notice: nil
+                )
+            },
+            languageProvider: { .german }
+        )
+        let lines = [CaptureAssistantTextLine(
+            number: 1,
+            text: "ERROR: Login failed during deployment.",
+            bounds: .zero,
+            confidence: 1
+        )]
+
+        let answer = try await reasoner.answer(question: "What failed?", lines: lines)
+
+        let repairCalls = await probe.values
+        let repairInstructions = await probe.instructions
+        XCTAssertEqual(repairCalls, [true, false])
+        XCTAssertTrue(repairInstructions.last?.contains("Translate only") == true)
+        XCTAssertEqual(answer.lineReferences, [1])
+        XCTAssertTrue(answer.text.contains("fehlgeschlagen"))
+    }
+
     func testUnavailableReasonerFallbackIsExplicitAndOnlyQuotesOCRLines() async throws {
         let lines = [
             CaptureAssistantTextLine(
@@ -138,6 +243,31 @@ final class CaptureAssistantTests: XCTestCase {
         XCTAssertTrue(answer.text.contains("Apple Intelligence is unavailable"))
         XCTAssertTrue(answer.text.contains("L2: Total 42 EUR"))
         XCTAssertEqual(answer.lineReferences, [2])
+    }
+
+    func testRejectedLiveAnswerDoesNotClaimAppleIntelligenceIsUnavailable() async throws {
+        let reasoner = LocalCaptureAssistantReasoner(
+            repairingModel: { _, _, _, _ in
+                CaptureAssistantAnswer(
+                    text: "Login failed",
+                    lineReferences: [1], source: .appleIntelligence, notice: nil
+                )
+            },
+            languageProvider: { .german }
+        )
+        let lines = [CaptureAssistantTextLine(
+            number: 1,
+            text: "ERROR: Login failed during deployment.",
+            bounds: .zero,
+            confidence: 1
+        )]
+
+        let answer = try await reasoner.answer(question: "What failed?", lines: lines)
+
+        XCTAssertEqual(answer.source, .localFallback)
+        XCTAssertFalse(answer.text.contains("Apple Intelligence ist nicht verfügbar"))
+        XCTAssertTrue(answer.text.contains("ERROR: Login failed during deployment."))
+        XCTAssertEqual(answer.lineReferences, [1])
     }
 
     func testFallbackReadsCurrentLanguageForEachRequestWithoutRestart() async throws {
@@ -158,6 +288,28 @@ final class CaptureAssistantTests: XCTestCase {
         XCTAssertTrue(spanish.text.contains("Apple Intelligence no está disponible"))
         XCTAssertTrue(german.text.contains("L1: Total 42 EUR"))
         XCTAssertTrue(spanish.text.contains("L1: Total 42 EUR"))
+    }
+
+    func testStrictMoneyValueIsAcceptedInGermanSpanishAndFrench() async throws {
+        let lines = [CaptureAssistantTextLine(
+            number: 1, text: "Total 42 EUR", bounds: .zero, confidence: 1
+        )]
+        for language in [AILanguage.german, .spanish, .french] {
+            let reasoner = LocalCaptureAssistantReasoner(
+                model: { _, _ in
+                    CaptureAssistantAnswer(
+                        text: "42 EUR", lineReferences: [1], source: .appleIntelligence, notice: nil
+                    )
+                },
+                languageProvider: { language }
+            )
+
+            let answer = try await reasoner.answer(question: "What is the total?", lines: lines)
+
+            XCTAssertEqual(answer.source, .appleIntelligence, "\(language.rawValue)")
+            XCTAssertEqual(answer.text, "42 EUR", "\(language.rawValue)")
+            XCTAssertEqual(answer.lineReferences, [1], "\(language.rawValue)")
+        }
     }
 
     func testModelAnswerWithoutAValidReferenceFallsBackToCitedLocalLines() async throws {
@@ -490,6 +642,16 @@ private final class QuestionProbe: @unchecked Sendable {
 
     var value: String? {
         lock.withLock { stored }
+    }
+}
+
+private actor AssistantRepairProbe {
+    private(set) var values: [Bool] = []
+    private(set) var instructions: [String] = []
+
+    func record(_ initialCall: Bool, instruction: String = "") {
+        values.append(initialCall)
+        instructions.append(instruction)
     }
 }
 

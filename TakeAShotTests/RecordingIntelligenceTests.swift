@@ -61,6 +61,52 @@ final class RecordingIntelligenceTests: XCTestCase {
     }
 #endif
 
+    func testSummaryRetriesOnceWhenGeneratedLanguageNeedsRepair() async throws {
+        let probe = SummaryGenerationProbe()
+        let generator = LocalRecordingSummaryGenerator(
+            model: { _, _, _, language, repairDraft in
+                await probe.record(language: language, repairDraft: repairDraft)
+                if repairDraft == nil {
+                    return "Alice visitó el jardín y marcó una reunión para amanhã."
+                }
+                return "Alice visitó el jardín y marcó una reunión para mañana."
+            },
+            languageProvider: { .spanish }
+        )
+
+        let summary = try await generator.summarize(
+            transcript: "Alice visitou o jardim e marcou uma reunião para amanhã.",
+            title: "Fixture",
+            locale: Locale(identifier: "pt-PT")
+        )
+        let drafts = await probe.drafts()
+
+        XCTAssertEqual(summary, "Alice visitó el jardín y marcó una reunión para mañana.")
+        XCTAssertEqual(drafts.count, 2)
+        XCTAssertNil(drafts[0])
+        XCTAssertEqual(
+            drafts[1],
+            "Alice visitó el jardín y marcó una reunión para amanhã."
+        )
+    }
+
+    func testExtractiveFallbackKeepsExistingSourceExcerptBehavior() async throws {
+        let generator = LocalRecordingSummaryGenerator(
+            model: { _, _, _, _, _ in nil },
+            languageProvider: { .spanish }
+        )
+        let summary = try await generator.summarize(
+            transcript: "Alice visitou o jardim e marcou uma reunião para amanhã. O projeto local tem três etapas.",
+            title: "Fixture",
+            locale: Locale(identifier: "pt-PT")
+        )
+
+        XCTAssertEqual(
+            summary,
+            "Alice visitou o jardim e marcou uma reunião para amanhã. O projeto local tem três etapas."
+        )
+    }
+
     @MainActor
     func testControllerPublishesResultAndSeeksFromSearchMatch() async {
         let segment = RecordingTranscriptSegment(
@@ -171,25 +217,59 @@ final class RecordingIntelligenceTests: XCTestCase {
         guard #available(macOS 26, *) else {
             throw XCTSkip("SpeechTranscriber requires macOS 26 or later.")
         }
-        let installedLocales = await SpeechTranscriber.installedLocales
-        guard let installedLocale = installedLocales.first,
-              let supportedLocale = await SpeechTranscriber.supportedLocale(
-                  equivalentTo: installedLocale
-              ) else {
-            throw XCTSkip("No installed SpeechTranscriber locale is available on this system.")
+        func same(_ lhs: Locale, _ rhs: Locale) -> Bool {
+            lhs.identifier.replacingOccurrences(of: "-", with: "_").lowercased()
+                == rhs.identifier.replacingOccurrences(of: "-", with: "_").lowercased()
         }
-        let transcriber = SpeechTranscriber(
-            locale: supportedLocale,
-            preset: .timeIndexedTranscriptionWithAlternatives
-        )
-        guard await AssetInventory.status(forModules: [transcriber]) == .supported else {
-            throw XCTSkip("The selected SpeechTranscriber asset is not in the preinstalled state.")
+        let installed = await SpeechTranscriber.installedLocales.sorted { lhs, rhs in
+            let lhsPreferred = lhs.identifier.replacingOccurrences(of: "_", with: "-") == "en-US"
+            let rhsPreferred = rhs.identifier.replacingOccurrences(of: "_", with: "-") == "en-US"
+            return lhsPreferred != rhsPreferred ? lhsPreferred : lhs.identifier < rhs.identifier
+        }
+        let reservedBefore = await AssetInventory.reservedLocales
+        var supported: [Locale] = []
+        for installedLocale in installed {
+            if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: installedLocale) {
+                supported.append(locale)
+            }
+        }
+        guard !supported.isEmpty else {
+            throw XCTSkip("No installed supported SpeechTranscriber locale is available.")
+        }
+        let selectedLocale = supported.first { candidate in
+            reservedBefore.contains { same($0, candidate) }
+        } ?? {
+            guard reservedBefore.count < AssetInventory.maximumReservedLocales else { return nil }
+            return supported.first
+        }()
+        guard let selectedLocale else {
+            throw XCTSkip("No reserved-locale slot is available for preinstalled asset validation.")
         }
 
-        let service = LocalRecordingIntelligenceService()
-        try await service.registerPreinstalledSpeechModule(transcriber, locale: supportedLocale)
-        let finalStatus = await AssetInventory.status(forModules: [transcriber])
-        XCTAssertEqual(finalStatus, .installed)
+        func releaseReservationCreatedByTest() async {
+            let after = await AssetInventory.reservedLocales
+            if let created = after.first(where: { candidate in
+                same(candidate, selectedLocale)
+                    && !reservedBefore.contains(where: { previous in same(previous, candidate) })
+            }) {
+                _ = await AssetInventory.release(reservedLocale: created)
+            }
+        }
+
+        do {
+            let transcriber = SpeechTranscriber(
+                locale: selectedLocale,
+                preset: .timeIndexedTranscriptionWithAlternatives
+            )
+            let service = LocalRecordingIntelligenceService()
+            try await service.registerPreinstalledSpeechModule(transcriber, locale: selectedLocale)
+            let finalStatus = await AssetInventory.status(forModules: [transcriber])
+            XCTAssertEqual(finalStatus, .installed)
+            await releaseReservationCreatedByTest()
+        } catch {
+            await releaseReservationCreatedByTest()
+            throw error
+        }
     }
 #endif
 }
@@ -221,4 +301,14 @@ private actor InstallOnlyRecordingIntelligenceService: RecordingIntelligenceServ
     }
 
     func installCount() -> Int { count }
+}
+
+private actor SummaryGenerationProbe {
+    private var recordedDrafts: [String?] = []
+
+    func record(language: AILanguage, repairDraft: String?) {
+        recordedDrafts.append(repairDraft)
+    }
+
+    func drafts() -> [String?] { recordedDrafts }
 }

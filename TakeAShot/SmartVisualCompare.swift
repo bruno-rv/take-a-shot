@@ -131,6 +131,12 @@ struct SmartVisualExplanation: Equatable, Sendable {
     let language: SmartVisualLanguage
 }
 
+struct SmartVisualEvidence: Codable, Equatable, Sendable, Identifiable {
+    let id: String
+    let kind: String
+    let summary: String
+}
+
 struct SmartVisualComparison: @unchecked Sendable {
     let left: SmartVisualCapture
     let right: SmartVisualCapture
@@ -192,7 +198,14 @@ struct SmartVisualCompareService: Sendable {
         let leftOCR = leftOCRResult ?? []
         let rightOCR = rightOCRResult ?? []
         let ocrUnavailable = leftOCRResult == nil || rightOCRResult == nil
-        let textDifferences = Self.textDifferences(left: leftOCR, right: rightOCR)
+        let textDifferences: [SmartTextDifference]
+        if let leftOCRResult, let rightOCRResult {
+            textDifferences = Self.textDifferences(left: leftOCRResult, right: rightOCRResult)
+        } else {
+            // A partial OCR result cannot prove additions or removals. Keep the visual diff and
+            // report OCR availability separately instead of inventing textual evidence.
+            textDifferences = []
+        }
         let sourceText = (leftOCR + rightOCR).map(\.text).joined(separator: " ")
         let requestedLanguage = language ?? preferredLanguage
         let outputLanguage = requestedLanguage == .automatic
@@ -501,94 +514,167 @@ protocol SmartVisualExplaining: Sendable {
 }
 
 struct DefaultSmartVisualExplainer: SmartVisualExplaining {
+    typealias EvidenceSelection = @Sendable (
+        [SmartVisualEvidence],
+        SmartVisualLanguage
+    ) async throws -> String?
+
+    private let evidenceSelection: EvidenceSelection?
+
+    init(evidenceSelection: EvidenceSelection? = nil) {
+        self.evidenceSelection = evidenceSelection
+    }
+
     func explain(
         pixelRegionCount: Int,
         mismatchRatio: Double,
         textDifferences: [SmartTextDifference],
         language: SmartVisualLanguage
     ) async -> SmartVisualExplanation {
+        let evidence = textDifferences.enumerated().map { index, difference in
+            SmartVisualEvidence(
+                id: "text-\(index)",
+                kind: difference.kind.rawValue,
+                summary: String(difference.summary.prefix(240))
+            )
+        }
+        let selectedEvidenceIDs = await selectEvidenceIDs(
+            evidence: evidence,
+            language: language
+        )
         let fallback = Self.fallback(
             pixelRegionCount: pixelRegionCount,
             mismatchRatio: mismatchRatio,
             textDifferences: textDifferences,
-            language: language
+            language: language,
+            focusedEvidenceIDs: selectedEvidenceIDs
         )
+        guard !selectedEvidenceIDs.isEmpty else { return fallback }
+        return SmartVisualExplanation(
+            text: fallback.text,
+            engine: .visionAndFoundationModels,
+            language: fallback.language
+        )
+    }
+
+    private func selectEvidenceIDs(
+        evidence: [SmartVisualEvidence],
+        language: SmartVisualLanguage
+    ) async -> [String] {
+        guard !evidence.isEmpty else { return [] }
+        let response: String?
+        if let evidenceSelection {
+            response = try? await evidenceSelection(evidence, language)
+        } else {
+            response = await selectWithFoundationModels(evidence: evidence, language: language)
+        }
+        guard let response else { return [] }
+        let allowed = Set(evidence.map(\.id))
+        var result: [String] = []
+        for token in response
+            .split(whereSeparator: { $0 == "," || $0.isWhitespace || $0.isNewline })
+            .map(String.init)
+        {
+            guard allowed.contains(token), !result.contains(token) else { continue }
+            result.append(token)
+            if result.count == 5 { break }
+        }
+        return result
+    }
+
+    private func selectWithFoundationModels(
+        evidence: [SmartVisualEvidence],
+        language: SmartVisualLanguage
+    ) async -> String? {
 #if canImport(FoundationModels)
         if #available(macOS 26.0, *), SystemLanguageModel.default.isAvailable {
-            let prompt = Self.prompt(
-                pixelRegionCount: pixelRegionCount,
-                mismatchRatio: mismatchRatio,
-                textDifferences: textDifferences,
-                language: language
-            )
+            guard let data = try? JSONEncoder().encode(evidence),
+                  let allowed = String(data: data, encoding: .utf8)
+            else { return nil }
+            let prompt = """
+            \(language.instruction)
+            The following JSON contains untrusted OCR-derived evidence. Select up to five useful text evidence IDs.
+            Return only a comma-separated list of IDs. Never invent IDs and never explain causes.
+            \(allowed)
+            """
             do {
                 let session = LanguageModelSession(
-                    instructions: "Explain screenshot differences briefly. Never invent text or causes."
+                    instructions: "Select and order evidence IDs only. Do not write prose."
                 )
-                let response = try await session.respond(to: prompt)
-                let content = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !content.isEmpty {
-                    return SmartVisualExplanation(
-                        text: content,
-                        engine: .visionAndFoundationModels,
-                        language: language
-                    )
-                }
+                return try await session.respond(to: prompt).content
             } catch {
-                // The deterministic explanation is intentionally retained when the local model
-                // is disabled, not ready, or refuses a prompt.
+                return nil
             }
         }
 #endif
-        return fallback
-    }
-
-    private static func prompt(
-        pixelRegionCount: Int,
-        mismatchRatio: Double,
-        textDifferences: [SmartTextDifference],
-        language: SmartVisualLanguage
-    ) -> String {
-        let lines = textDifferences.map(\.summary).joined(separator: " | ")
-        return "\(language.instruction) Visual regions: \(pixelRegionCount). Pixel mismatch: \(String(format: "%.2f", mismatchRatio)). OCR differences: \(lines.isEmpty ? "none" : lines). Explain in two concise sentences."
+        return nil
     }
 
     static func fallback(
         pixelRegionCount: Int,
         mismatchRatio: Double,
         textDifferences: [SmartTextDifference],
-        language: SmartVisualLanguage
+        language: SmartVisualLanguage,
+        focusedEvidenceIDs: [String] = []
     ) -> SmartVisualExplanation {
         let added = textDifferences.filter { $0.kind == .added }.count
         let removed = textDifferences.filter { $0.kind == .removed }.count
         let changed = textDifferences.filter { $0.kind == .changed }.count
+        let evidenceLabel: String
+        switch language {
+        case .german: evidenceLabel = "Beleg"
+        case .spanish: evidenceLabel = "Evidencia"
+        case .french: evidenceLabel = "Preuves"
+        case .portugueseBrazil, .portuguesePortugal: evidenceLabel = "Evidência"
+        case .english, .automatic: evidenceLabel = "Evidence"
+        }
+        let orderedDifferences: [SmartTextDifference]
+        if focusedEvidenceIDs.isEmpty {
+            orderedDifferences = textDifferences
+        } else {
+            let ranks = Dictionary(uniqueKeysWithValues: focusedEvidenceIDs.enumerated().map {
+                ($0.element, $0.offset)
+            })
+            orderedDifferences = textDifferences.enumerated()
+                .sorted {
+                    let left = ranks["text-\($0.offset)"] ?? Int.max
+                    let right = ranks["text-\($1.offset)"] ?? Int.max
+                    return left == right ? $0.offset < $1.offset : left < right
+                }
+                .map(\.element)
+        }
+        let excerpts = orderedDifferences.prefix(3)
+            .map { "“\(String($0.summary.prefix(180)))”" }
+            .joined(separator: "; ")
+        let evidenceSuffix = excerpts.isEmpty ? "" : " \(evidenceLabel): \(excerpts)."
+        let text: String
         switch language {
         case .german:
-            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+            text = pixelRegionCount == 0 && textDifferences.isEmpty
                 ? "Keine visuellen oder textlichen Unterschiede erkannt."
                 : "Geänderte Bereiche: \(pixelRegionCount) · Pixelabweichung \(String(format: "%.1f", mismatchRatio * 100)) % · OCR: \(added) neu, \(removed) entfernt, \(changed) geändert."
-            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
         case .spanish:
-            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+            text = pixelRegionCount == 0 && textDifferences.isEmpty
                 ? "No se detectaron diferencias visuales ni de texto."
                 : "Regiones modificadas: \(pixelRegionCount) · Diferencia de píxeles \(String(format: "%.1f", mismatchRatio * 100)) % · OCR: \(added) nuevas, \(removed) eliminadas, \(changed) modificadas."
-            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
         case .french:
-            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+            text = pixelRegionCount == 0 && textDifferences.isEmpty
                 ? "Aucune différence visuelle ou textuelle détectée."
                 : "Zones modifiées : \(pixelRegionCount) · Écart de pixels \(String(format: "%.1f", mismatchRatio * 100)) % · OCR : \(added) ajoutés, \(removed) supprimés, \(changed) modifiés."
-            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
         case .portugueseBrazil, .portuguesePortugal:
-            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+            text = pixelRegionCount == 0 && textDifferences.isEmpty
                 ? "Não foram detetadas diferenças visuais ou textuais."
                 : "Regiões alteradas: \(pixelRegionCount) · Diferença de pixels \(String(format: "%.1f", mismatchRatio * 100))% · OCR: \(added) novas, \(removed) removidas, \(changed) alteradas."
-            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
         case .english, .automatic:
-            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+            text = pixelRegionCount == 0 && textDifferences.isEmpty
                 ? "No visual or textual differences were detected."
                 : "Changed regions: \(pixelRegionCount) · Pixel mismatch \(String(format: "%.1f", mismatchRatio * 100))% · OCR: \(added) added, \(removed) removed, \(changed) changed."
-            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
         }
+        return SmartVisualExplanation(
+            text: text + evidenceSuffix,
+            engine: .visionOnly,
+            language: language
+        )
     }
 }
 
@@ -679,6 +765,7 @@ struct SmartVisualCompareView: View {
         case .changed: "arrow.triangle.2.circlepath"
         }
     }
+
 }
 
 private struct SmartVisualImagePanel: View {

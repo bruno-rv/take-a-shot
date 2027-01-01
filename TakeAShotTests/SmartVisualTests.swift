@@ -112,6 +112,68 @@ final class SmartVisualTests: XCTestCase {
         XCTAssertEqual(differences.last?.rightText, "Retry")
     }
 
+    func testModelEvidenceSelectionsAreValidatedDeduplicatedAndOrdered() async {
+        let explainer = DefaultSmartVisualExplainer { _, _ in
+            "text-1,invalid,text-1,text-0"
+        }
+        let explanation = await explainer.explain(
+            pixelRegionCount: 0,
+            mismatchRatio: 0,
+            textDifferences: [
+                SmartTextDifference(kind: .changed, leftText: "old", rightText: "new"),
+                SmartTextDifference(kind: .added, rightText: "added")
+            ],
+            language: .english
+        )
+        let first = try? XCTUnwrap(explanation.text.range(of: "“old → new”"))
+        let second = try? XCTUnwrap(explanation.text.range(of: "“+ added”"))
+        XCTAssertNotNil(first)
+        XCTAssertNotNil(second)
+        if let first, let second {
+            XCTAssertGreaterThan(first.lowerBound, second.lowerBound)
+        }
+        XCTAssertEqual(explanation.engine, .visionAndFoundationModels)
+        XCTAssertFalse(explanation.text.contains("invalid"))
+    }
+
+    func testFallbackUsesOnlyMeasuredEvidenceAndCannotInventCausality() {
+        let explanation = DefaultSmartVisualExplainer.fallback(
+            pixelRegionCount: 1,
+            mismatchRatio: 0.2,
+            textDifferences: [
+                SmartTextDifference(kind: .changed, leftText: "42 EUR", rightText: "43 EUR")
+            ],
+            language: .english
+        )
+        XCTAssertTrue(explanation.text.contains("“42 EUR → 43 EUR”"))
+        XCTAssertFalse(explanation.text.localizedCaseInsensitiveContains("because"))
+        XCTAssertFalse(explanation.text.localizedCaseInsensitiveContains("due to"))
+        XCTAssertFalse(explanation.text.localizedCaseInsensitiveContains("caused"))
+    }
+
+    func testPartialOCRDoesNotInventTextDifferences() async throws {
+        let ocr = SelectiveSmartVisualOCR { image in
+            if image.width == 64 { throw NSError(domain: "OCR", code: 1) }
+            return [SmartVisualOCRLine(
+                text: "new",
+                bounds: NormalizedRect(x: 0.2, y: 0.2, width: 0.2, height: 0.1)
+            )]
+        }
+        let service = SmartVisualCompareService(
+            ocr: ocr,
+            explainer: DefaultSmartVisualExplainer(evidenceSelection: { _, _ in
+                "text-0"
+            })
+        )
+        let comparison = try await service.compare(
+            left: SmartVisualCapture(image: try image(width: 64, height: 40, fill: .white)),
+            right: SmartVisualCapture(image: try image(width: 80, height: 40, fill: .white))
+        )
+        XCTAssertTrue(comparison.ocrUnavailable)
+        XCTAssertTrue(comparison.textDifferences.isEmpty)
+        XCTAssertTrue(comparison.explanation.text.contains("OCR was unavailable"))
+    }
+
     func testPortugueseRequestCreatesEditableHighlightAndArrowTargets() async throws {
         let captureID = UUID()
         let ocr = FixedSmartVisualOCR { _ in
@@ -439,6 +501,14 @@ private struct FixedSmartVisualOCR: SmartVisualOCRServicing {
 
     func recognizeLines(in image: CGImage) async throws -> [SmartVisualOCRLine] {
         read(image)
+    }
+}
+
+private struct SelectiveSmartVisualOCR: SmartVisualOCRServicing {
+    let read: @Sendable (CGImage) throws -> [SmartVisualOCRLine]
+
+    func recognizeLines(in image: CGImage) async throws -> [SmartVisualOCRLine] {
+        try read(image)
     }
 }
 

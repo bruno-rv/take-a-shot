@@ -57,6 +57,22 @@ that its metadata changes only after **Analyze Again**.
 | 8 | **Smart Annotation** — request `highlight the login button and point to the error`, edit the proposed preview, then confirm. | Only matched targets receive highlight/arrow proposals; unresolved targets are called out; edits are visible before confirmation and the original annotation remains unchanged until confirmation. | With Foundation Models unavailable, local parsing still handles supported wording. OCR-unavailable or vague targets must remain unresolved rather than receiving invented geometry. |
 | 9 | **Recording Intelligence** — open a spoken MP4, select its language, search the transcript for a word, click a result, and use **Analyze Again**. | With the language package installed, progress moves through local audio preparation, transcription, and summary. Transcript rows show timestamps, a match seeks playback, and the summary is concise. | When the package is missing, cancel **Install Speech Model** before audio analysis starts and confirm no transcript is produced. Then repeat with confirmation. The download may need network access, and a successful install reanalyzes the MP4 automatically. With the package installed, disabling the network must not change the local audio processing result. |
 
+## Compare and annotation regressions
+
+- Create a before and after pair with one added OCR line, one changed OCR line,
+  and one pixel-only change. Confirm Smart Compare lists only computed OCR and
+  pixel differences. A model may rank verified OCR changes, but the explanation
+  must not invent a cause; observed facts and visible evidence remain the source
+  of truth.
+- Ask Smart Annotation to highlight the same OCR target twice and point to it
+  once. Confirm the repeated highlight resolves to one proposal while the arrow
+  remains as a separate action. Use a name, a code token, and verbatim OCR to
+  confirm target text is preserved.
+- Set **AI Language** to one non-English option and repeat a Compare and
+  Annotation request. Confirm ordinary generated prose follows that language,
+  while names, code, verbatim OCR, and extractive fallback text can remain in
+  the source language.
+
 ## Privacy and recovery checks
 
 - Repeat one screenshot flow with the network disabled and inspect the app's

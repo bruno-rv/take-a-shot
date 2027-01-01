@@ -42,6 +42,86 @@ final class CaptureMetadataTests: XCTestCase {
         )
     }
 
+    func testLanguageRepairGuardCatchesMixedFragmentsWithoutRejectingTechnicalSourceText() {
+        XCTAssertTrue(
+            AILanguage.german.needsLanguageRepair(
+                "Der Login-Versuch failed mit dem Fehler in der Python-Anwendung.",
+                source: "ERROR: Login failed during the Python deployment."
+            )
+        )
+        XCTAssertTrue(
+            AILanguage.spanish.needsLanguageRepair(
+                "Alice visitó el jardín y marcó una reunión para amanhã, y el proyecto local tiene tres etapas.",
+                source: "Alice visitou o jardim e marcou uma reunião para amanhã, e o projeto local tem três etapas."
+            )
+        )
+        XCTAssertTrue(AILanguage.spanish.needsLanguageRepair("Login failed", source: "ERROR: Login failed"))
+        XCTAssertTrue(AILanguage.german.needsLanguageRepair("Login failed", source: "ERROR: Login failed"))
+        XCTAssertTrue(AILanguage.french.needsLanguageRepair("Login failed", source: "ERROR: Login failed"))
+        XCTAssertFalse(
+            AILanguage.german.needsLanguageRepair(
+                "Die Rechnung wurde gestern vollständig bezahlt.",
+                source: "The invoice was paid yesterday."
+            )
+        )
+        XCTAssertFalse(
+            AILanguage.spanish.needsLanguageRepair(
+                "La factura se pagó ayer por completo.",
+                source: "The invoice was paid yesterday."
+            )
+        )
+        XCTAssertTrue(
+            AILanguage.german.needsLanguageRepair(
+                "Der Fehler failed in deploy.py.",
+                source: "deploy.py --target=stage failed."
+            )
+        )
+        XCTAssertFalse(AILanguage.german.needsLanguageRepair("Total 42 EUR", source: "Total 42 EUR"))
+        XCTAssertFalse(
+            AILanguage.german.needsLanguageRepair(
+                "\"Deployment Alice v2 completed: 42 EUR.\"",
+                source: "Deployment Alice v2 completed: 42 EUR."
+            )
+        )
+        XCTAssertFalse(
+            AILanguage.german.needsLanguageRepair(
+                "deploy.py --target=stage 42 EUR",
+                source: "deploy.py --target=stage 42 EUR"
+            )
+        )
+        XCTAssertFalse(AILanguage.german.needsLanguageRepair("", source: "Source text"))
+    }
+
+    func testMetadataMasksSensitiveOCRAndRetriesMixedOutputOnce() async throws {
+        let probe = MetadataRepairProbe()
+        let generator = LocalMetadataGenerator(
+            repairingModel: { text, _, _, repairInstruction, repairDraft in
+                XCTAssertFalse(text.contains("alice@example.test"))
+                if repairInstruction != nil {
+                    XCTAssertTrue(repairDraft?.contains("Der Login-Versuch") == true)
+                }
+                await probe.record(repairInstruction != nil)
+                if repairInstruction == nil {
+                    return ("Login", "Error", ["Fehler"], "Der Login-Versuch failed during the deployment process.")
+                }
+                return ("Anmeldung", "Error", ["Fehler"], "Der Anmeldeversuch ist während der Bereitstellung fehlgeschlagen.")
+            },
+            languageProvider: { .german }
+        )
+
+        let result = try await generator.generate(
+            text: "ERROR: Login failed. Contact alice@example.test. token=abc123",
+            sourceTitle: "Fixture"
+        )
+
+        let repairCalls = await probe.values
+        XCTAssertEqual(repairCalls, [false, true])
+        XCTAssertEqual(result.generator, "apple.foundationmodels")
+        XCTAssertEqual(result.title, "Anmeldung")
+        XCTAssertFalse(result.summary.contains("alice@example.test"))
+        XCTAssertTrue(result.summary.contains("fehlgeschlagen"))
+    }
+
     func testMetadataRereadsAILanguageAndKeepsDetectedSourceLanguage() async throws {
         let suiteName = "CaptureMetadataTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -71,17 +151,21 @@ final class CaptureMetadataTests: XCTestCase {
 
     func testModelUsesBoundedTextAndNormalizesSuggestions() async throws {
         let text = String(repeating: "A equipa vai apresentar os resultados mensais em Lisboa. ", count: 100)
-        let generator = LocalMetadataGenerator { sample, language in
-            XCTAssertLessThanOrEqual(sample.unicodeScalars.count, 2_400)
-            XCTAssertTrue(text.hasPrefix(sample))
-            XCTAssertEqual(language, "pt")
-            return (
+        let generator = LocalMetadataGenerator(
+            promptedModel: { sample, language, outputLanguage in
+                XCTAssertLessThanOrEqual(sample.unicodeScalars.count, 2_400)
+                XCTAssertTrue(text.hasPrefix(sample))
+                XCTAssertEqual(language, "pt")
+                XCTAssertEqual(outputLanguage, .portuguesePortugal)
+                return (
                 "  Resultados\n mensais  ", "Document",
                 [" #Lisboa ", "lisboa", "", "a,b", String(repeating: "a", count: 33), "equipa",
                  "resultados", "mensais", "relatório", "extra"],
                 "A equipa apresenta\nos resultados."
-            )
-        }
+                )
+            },
+            languageProvider: { .portuguesePortugal }
+        )
         let result = try await generator.generate(text: text, sourceTitle: "Area capture")
         XCTAssertEqual(result, CaptureMetadata(
             title: "Resultados mensais", category: "Document",
@@ -186,5 +270,13 @@ private actor MetadataLanguageProbe {
 
     func record(sourceLanguage: String?, outputLanguage: AILanguage) {
         values.append(Observation(sourceLanguage: sourceLanguage, outputLanguage: outputLanguage))
+    }
+}
+
+private actor MetadataRepairProbe {
+    private(set) var values: [Bool] = []
+
+    func record(_ repair: Bool) {
+        values.append(repair)
     }
 }

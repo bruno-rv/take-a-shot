@@ -158,6 +158,26 @@ protocol RecordingIntelligenceSummarizing: Sendable {
 }
 
 struct LocalRecordingSummaryGenerator: RecordingIntelligenceSummarizing {
+    typealias Model = @Sendable (
+        _ transcript: String,
+        _ title: String,
+        _ speechLocale: Locale,
+        _ outputLanguage: AILanguage,
+        _ repairDraft: String?
+    ) async throws -> String?
+    typealias LanguageProvider = @Sendable () -> AILanguage
+
+    private let model: Model?
+    private let languageProvider: LanguageProvider
+
+    init(
+        model: Model? = nil,
+        languageProvider: @escaping LanguageProvider = { AILanguage.current }
+    ) {
+        self.model = model
+        self.languageProvider = languageProvider
+    }
+
     func summarize(
         transcript: String,
         title: String,
@@ -167,19 +187,35 @@ struct LocalRecordingSummaryGenerator: RecordingIntelligenceSummarizing {
         let sample = String(transcript.prefix(12_000)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sample.isEmpty else { return "" }
 
-        #if canImport(FoundationModels)
-        let outputLanguage = AILanguage.current.resolved(for: sample)
-        if #available(macOS 26, *),
-           let generated = try? await foundationSummary(
-               sample,
-               title: title,
-               speechLocale: locale,
-               outputLanguage: outputLanguage
-           ),
-           !generated.isEmpty {
-            return generated
+        let outputLanguage = languageProvider().resolved(for: sample)
+        do {
+            if let generated = try await generatedSummary(
+                sample,
+                title: title,
+                speechLocale: locale,
+                outputLanguage: outputLanguage,
+                repairDraft: nil
+            ), !generated.isEmpty {
+                if !outputLanguage.needsLanguageRepair(generated, source: sample) {
+                    return generated
+                }
+                if let repaired = try await generatedSummary(
+                    sample,
+                    title: title,
+                    speechLocale: locale,
+                    outputLanguage: outputLanguage,
+                    repairDraft: generated
+                ),
+                   !repaired.isEmpty,
+                   !outputLanguage.needsLanguageRepair(repaired, source: sample) {
+                    return repaired
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Preserve a faithful extractive excerpt when local generation or repair fails.
         }
-        #endif
         return extractiveSummary(sample)
     }
 
@@ -191,6 +227,37 @@ struct LocalRecordingSummaryGenerator: RecordingIntelligenceSummarizing {
         guard !sentences.isEmpty else { return String(text.prefix(320)) }
         let result = sentences.prefix(2).joined(separator: ". ")
         return String((result.hasSuffix(".") ? result : result + ".").prefix(320))
+    }
+
+    private func generatedSummary(
+        _ text: String,
+        title: String,
+        speechLocale: Locale,
+        outputLanguage: AILanguage,
+        repairDraft: String?
+    ) async throws -> String? {
+        if let model {
+            return try await model(
+                text,
+                title,
+                speechLocale,
+                outputLanguage,
+                repairDraft
+            )
+        }
+
+        #if canImport(FoundationModels)
+        if #available(macOS 26, *) {
+            return try await foundationSummary(
+                text,
+                title: title,
+                speechLocale: speechLocale,
+                outputLanguage: outputLanguage,
+                repairDraft: repairDraft
+            )
+        }
+        #endif
+        return nil
     }
 
     #if canImport(FoundationModels)
@@ -209,21 +276,28 @@ struct LocalRecordingSummaryGenerator: RecordingIntelligenceSummarizing {
         _ text: String,
         title: String,
         speechLocale: Locale,
-        outputLanguage: AILanguage
+        outputLanguage: AILanguage,
+        repairDraft: String?
     ) async throws -> String? {
         let model = SystemLanguageModel.default
         guard model.availability == .available,
               model.supportsLocale(speechLocale),
               let outputLocale = outputLanguage.locale,
               model.supportsLocale(outputLocale) else { return nil }
+        let baseInstructions = Self.foundationInstructions(for: outputLanguage)
+        let instructions = repairDraft == nil
+            ? baseInstructions
+            : baseInstructions + "\n" + outputLanguage.repairInstruction
         let session = LanguageModelSession(
             model: model,
-            instructions: Self.foundationInstructions(for: outputLanguage)
+            instructions: instructions
         )
-        let prompt = String(decoding: try JSONEncoder().encode([
+        var promptFields = [
             "title": title,
             "transcript": text,
-        ]), as: UTF8.self)
+        ]
+        if let repairDraft { promptFields["draftSummary"] = repairDraft }
+        let prompt = String(decoding: try JSONEncoder().encode(promptFields), as: UTF8.self)
         let response = try await session.respond(to: prompt)
         return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
