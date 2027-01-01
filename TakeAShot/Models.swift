@@ -204,7 +204,12 @@ struct PresentedError: Identifiable, Equatable {
 protocol AppLibraryServing: Sendable {
     func load(matching query: String) async throws -> [CaptureRecord]
     func loadIssues() async -> [CaptureLibraryLoadIssue]
+    var analysisUpdates: AsyncStream<Void>? { get }
+    func reanalyze(id: UUID) async throws
+    func suggestedTitle(for id: UUID) async -> String?
     func search(_ query: String) async -> [CaptureRecord]
+    func smartSearch(_ query: SmartSearchQuery) async -> [SmartSearchResult]
+    func smartCollections(matching query: SmartSearchQuery) async -> [SmartCollection]
     func register(media: RecordedMedia) async throws -> CaptureRecord
     func saveAnnotations(
         _ document: AnnotationDocument,
@@ -221,6 +226,11 @@ protocol AppLibraryServing: Sendable {
 
 extension AppLibraryServing {
     func loadIssues() async -> [CaptureLibraryLoadIssue] { [] }
+    var analysisUpdates: AsyncStream<Void>? { nil }
+    func reanalyze(id: UUID) async throws { throw CocoaError(.featureUnsupported) }
+    func suggestedTitle(for id: UUID) async -> String? { nil }
+    func smartSearch(_ query: SmartSearchQuery) async -> [SmartSearchResult] { [] }
+    func smartCollections(matching query: SmartSearchQuery) async -> [SmartCollection] { [] }
 }
 
 extension CaptureLibraryStore: AppLibraryServing {}
@@ -274,6 +284,8 @@ final class AppState: ObservableObject {
     @Published private(set) var activeCapture: CapturedImage?
     @Published private(set) var annotationHistory: AnnotationDocument
     @Published private(set) var records: [CaptureRecord] = []
+    @Published private(set) var libraryRecords: [CaptureRecord] = []
+    @Published var tableSource: TableSource?
     @Published private(set) var searchText = ""
     @Published private(set) var recordingState: RecordingState = .idle
     @Published private(set) var progress: ScrollingCaptureProgress?
@@ -283,6 +295,7 @@ final class AppState: ObservableObject {
     @Published private var tagDrafts: [UUID: String] = [:]
 
     let annotationEditor: AnnotationEditorModel
+    let intelligenceActions: IntelligenceActions
 
     private let library: any AppLibraryServing
     private let recording: any AppRecordingControlling
@@ -311,7 +324,9 @@ final class AppState: ObservableObject {
     private var activeRecordingFormat: RecordingFormat?
     private var recordingCreatedAt: Date?
     private var microphoneFallbackRequest: RecordingRequest?
+    private var analysisObserver: Task<Void, Never>?
     private var libraryQueryGeneration: UInt64 = 0
+    private var libraryReloadGeneration: UInt64 = 0
     private var tagPersistenceTasks: [UUID: Task<Void, Error>] = [:]
 
     init(
@@ -336,6 +351,7 @@ final class AppState: ObservableObject {
         self.recoveryAction = recoveryAction
         let editor = AnnotationEditorModel()
         annotationEditor = editor
+        intelligenceActions = IntelligenceActions()
         annotationHistory = editor.document
         observedAnnotationDocument = editor.document
         annotationSubscription = editor.$state.sink { [weak self] state in
@@ -346,8 +362,19 @@ final class AppState: ObservableObject {
             guard !self.isInstallingAnnotationDocument else { return }
             self.queueAnnotationPersistence(state.document)
         }
+        if let changes = library.analysisUpdates {
+            analysisObserver = Task { [weak self] in
+                for await _ in changes {
+                    guard !Task.isCancelled else { break }
+                    await self?.refreshAnalysis()
+                }
+            }
+        }
+        intelligenceActions.attach(to: self)
         reloadLibrary()
     }
+
+    deinit { analysisObserver?.cancel() }
 
     static func live(
         onAreaCaptureAccepted: @escaping @MainActor (CapturedImage, AreaSelection, CGImage?) -> Void = { _, _, _ in }
@@ -364,7 +391,7 @@ final class AppState: ObservableObject {
         let state = AppState(
             library: library,
             recording: RecordingEngine(),
-            exporter: LiveAppCaptureExporter(),
+            exporter: LiveAppCaptureExporter { id in await library.suggestedTitle(for: id) },
             captureAction: { mode, options, completion in
                 controller.scheduleCapture(
                     mode: mode,
@@ -449,6 +476,7 @@ final class AppState: ObservableObject {
 
     var canStartRecording: Bool {
         !isCaptureActive
+            && tableSource == nil
             && captureCancellationTask == nil
             && recordingTask == nil
             && recordingCleanupBarrier == nil
@@ -457,6 +485,7 @@ final class AppState: ObservableObject {
 
     var canStartCapture: Bool {
         !isCaptureActive
+            && tableSource == nil
             && captureCancellationTask == nil
             && recordingTask == nil
             && recordingCleanupBarrier == nil
@@ -695,7 +724,7 @@ final class AppState: ObservableObject {
     func openRecord(_ id: UUID) {
         Task { [weak self] in
             guard let self,
-                  let record = records.first(where: { $0.id == id }) else { return }
+                  let record = libraryRecord(id: id) else { return }
             do {
                 if record.kind == .video || record.kind == .gif {
                     NSWorkspace.shared.open(try await library.originalURL(for: id))
@@ -709,6 +738,54 @@ final class AppState: ObservableObject {
                 present(error, title: "Open Failed")
             }
         }
+    }
+
+    /// Builds the only input accepted by screenshot intelligence actions. The source
+    /// capture and annotation document are kept together so a stale document cannot
+    /// accidentally render or disclose a different capture.
+    func intelligenceInput(for id: UUID? = nil) async throws -> CaptureAssistantInput {
+        try await flushPendingAnnotations()
+
+        let capture: CapturedImage
+        let document: AnnotationDocument
+        if let id {
+            if let activeCapture, activeCapture.id == id {
+                capture = activeCapture
+                document = annotationHistory
+            } else {
+                capture = try await library.loadCapture(id: id)
+                document = try await library.loadAnnotations(for: id)
+            }
+        } else {
+            guard let activeCapture else { throw IntelligenceActionError.noCapture }
+            capture = activeCapture
+            document = annotationHistory
+        }
+        guard !capture.kind.isRecording, document.captureID == capture.id else {
+            throw CaptureAssistantError.invalidCapture
+        }
+        return CaptureAssistantInput(capture: capture, document: document)
+    }
+
+    func libraryRecord(id: UUID) -> CaptureRecord? {
+        libraryRecords.first(where: { $0.id == id })
+            ?? records.first(where: { $0.id == id })
+    }
+
+    func originalURL(for id: UUID) async throws -> URL {
+        try await library.originalURL(for: id)
+    }
+
+    func smartSearch(_ query: SmartSearchQuery) async -> [SmartSearchResult] {
+        await library.smartSearch(query)
+    }
+
+    func smartCollections(matching query: SmartSearchQuery) async -> [SmartCollection] {
+        await library.smartCollections(matching: query)
+    }
+
+    func openIntelligenceRecord(_ id: UUID) {
+        openRecord(id)
     }
 
     func copyRecord(_ id: UUID) {
@@ -782,6 +859,33 @@ final class AppState: ObservableObject {
             } catch {
                 present(error, title: "Delete Failed")
             }
+        }
+    }
+
+    func showTable() {
+        guard canStartCapture, let capture = activeCapture else { return }
+        annotationEditor.resolvePendingText()
+        tableSource = TableSource(capture: capture, document: annotationHistory)
+    }
+
+    func reanalyze(_ id: UUID) {
+        Task { [weak self] in
+            guard let self else { return }
+            do { try await library.reanalyze(id: id) }
+            catch { present(error, title: "Analysis Failed") }
+        }
+    }
+
+    struct TableSource: Identifiable {
+        let capture: CapturedImage
+        let document: AnnotationDocument
+        var id: UUID { capture.id }
+
+        @MainActor
+        func render() async throws -> CGImage {
+            try Task.checkCancellation()
+            if document.items.isEmpty && document.cropRect == nil { return capture.image }
+            return try await DetachedAnnotationRenderService().render(capture: capture, document: document)
         }
     }
 
@@ -912,6 +1016,8 @@ final class AppState: ObservableObject {
     }
 
     private func reloadLibrary() {
+        libraryReloadGeneration &+= 1
+        let reload = libraryReloadGeneration
         libraryQueryGeneration &+= 1
         let token = libraryQueryGeneration
         let query = searchText
@@ -920,6 +1026,9 @@ final class AppState: ObservableObject {
             do {
                 let result = try await library.load(matching: query)
                 let issues = await library.loadIssues()
+                let all = query.isEmpty ? result : await library.search("")
+                guard libraryReloadGeneration == reload else { return }
+                libraryRecords = all.sorted { $0.createdAt > $1.createdAt }
                 guard libraryQueryGeneration == token, searchText == query else { return }
                 records = result
                 if !issues.isEmpty {
@@ -935,6 +1044,21 @@ final class AppState: ObservableObject {
                 present(error, title: "Library Failed")
             }
         }
+    }
+
+    // Background recognition can change both a title and whether a record matches
+    // the current query. Refresh from memory without scanning the library again.
+    private func refreshAnalysis() async {
+        let query = searchText
+        let reload = libraryReloadGeneration
+        libraryQueryGeneration &+= 1
+        let token = libraryQueryGeneration
+        let all = await library.search("")
+        let result = query.isEmpty ? all : await library.search(query)
+        guard libraryReloadGeneration == reload else { return }
+        libraryRecords = all.sorted { $0.createdAt > $1.createdAt }
+        guard libraryQueryGeneration == token else { return }
+        records = result
     }
 
     private func beginRecordingStateObservation(token: UInt64) {

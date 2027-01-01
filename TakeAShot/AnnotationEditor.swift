@@ -732,6 +732,17 @@ struct AnnotationEditorState: Sendable {
         discardMissingSelection()
     }
 
+    mutating func appendAnnotations(_ items: [AnnotationItem]) {
+        let existingIDs = Set(document.items.map(\.id))
+        let additions = items.filter { !existingIDs.contains($0.id) }
+        guard !additions.isEmpty else { return }
+        history.commit { document in
+            document.items.append(contentsOf: additions)
+        }
+        selectedItemID = additions.last?.id
+        isCropSelected = false
+    }
+
     private mutating func commit(_ item: AnnotationItem) {
         history.commit { $0.items.append(item) }
         selectedItemID = item.id
@@ -909,6 +920,14 @@ final class AnnotationEditorModel: ObservableObject {
         mutate { $0.redo() }
     }
 
+    @discardableResult
+    func applySmartAnnotationProposal(_ proposal: SmartAnnotationProposal) -> Bool {
+        guard capture?.id == proposal.captureID else { return false }
+        let before = document
+        mutate { $0.appendAnnotations(proposal.items) }
+        return before != document
+    }
+
     private func mutate(_ mutation: (inout AnnotationEditorState) -> Void) {
         var next = state
         mutation(&next)
@@ -968,8 +987,17 @@ struct AnnotationEditor: View {
                         }
                 }
 
-                Image(decorative: previewImage ?? capture.image, scale: 1)
-                    .resizable()
+                Group {
+                    if let previewImage {
+                        Image(decorative: previewImage, scale: 1)
+                            .resizable()
+                    } else {
+                        // Never expose the unrendered source while an edited/blurred document
+                        // is being baked. The clear canvas keeps the normalized hit target alive
+                        // until the safe rendered preview is ready.
+                        Color.black.opacity(0.08)
+                    }
+                }
                     .frame(
                         width: transform.imageRect.width,
                         height: transform.imageRect.height
@@ -1015,7 +1043,8 @@ struct AnnotationEditor: View {
             .coordinateSpace(name: coordinateSpaceName)
             .clipped()
             .task(id: "\(capture.id.uuidString):\(model.renderRevision)") {
-                previewImage = capture.image
+                let hasDocumentEdits = !model.document.items.isEmpty || model.document.cropRect != nil
+                previewImage = hasDocumentEdits ? nil : capture.image
                 do {
                     let maxPixelSize = max(
                         1,
@@ -1031,7 +1060,7 @@ struct AnnotationEditor: View {
                 } catch is CancellationError {
                     return
                 } catch {
-                    previewImage = capture.image
+                    previewImage = hasDocumentEdits ? nil : capture.image
                 }
             }
         }

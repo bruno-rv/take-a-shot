@@ -8,6 +8,167 @@ import XCTest
 @testable import TakeAShot
 
 final class AnnotationModelTests: XCTestCase {
+    func testSmartAnnotationRejectsDocumentChangedAfterRenderedImageWasCaptured() throws {
+        let capture = try makeCapture()
+        let source = AnnotationDocument(
+            captureID: capture.id,
+            cropRect: NormalizedRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+        )
+        let changed = AnnotationDocument(
+            captureID: capture.id,
+            cropRect: NormalizedRect(x: 0.2, y: 0.1, width: 0.7, height: 0.8)
+        )
+
+        XCTAssertFalse(
+            SmartVisualAnnotationView.isCurrent(
+                sourceDocument: source,
+                currentCaptureID: capture.id,
+                currentDocument: changed
+            )
+        )
+        XCTAssertTrue(
+            SmartVisualAnnotationView.isCurrent(
+                sourceDocument: source,
+                currentCaptureID: capture.id,
+                currentDocument: source
+            )
+        )
+    }
+
+    func testSmartAnnotationDeduplicatesModelAndLocalTargetButKeepsDistinctActions() async throws {
+        let capture = try makeCapture()
+        let line = SmartVisualOCRLine(
+            text: "ERROR: Login failed",
+            bounds: NormalizedRect(x: 0.2, y: 0.25, width: 0.4, height: 0.1)
+        )
+        let service = SmartVisualAnnotationService(
+            ocr: AnnotationOCRFixture(lines: [line]),
+            planner: AnnotationPlannerFixture(commands: [
+                SmartAnnotationCommand(action: .highlight, target: "ERROR: Login failed")
+            ])
+        )
+
+        let proposal = try await service.suggest(
+            prompt: "highlight ERROR: Login failed and point to ERROR: Login failed",
+            for: capture,
+            preferredLanguage: .french
+        )
+
+        XCTAssertEqual(proposal.items.count, 2)
+        XCTAssertEqual(proposal.targets.count, 2)
+        XCTAssertEqual(proposal.unresolvedTargets, [])
+        XCTAssertEqual(
+            proposal.engine.rawValue,
+            SmartVisualEngine.visionAndFoundationModels.rawValue
+        )
+        XCTAssertFalse(proposal.summary.contains("(s)"))
+    }
+
+    func testSmartAnnotationDoesNotDuplicateExistingEquivalentMarkButAllowsStaleMovedEdit() async throws {
+        let capture = try makeCapture()
+        let line = SmartVisualOCRLine(
+            text: "ERROR: Login failed",
+            bounds: NormalizedRect(x: 0.2, y: 0.25, width: 0.4, height: 0.1)
+        )
+        let service = SmartVisualAnnotationService(
+            ocr: AnnotationOCRFixture(lines: [line]),
+            planner: AnnotationPlannerFixture(commands: [
+                SmartAnnotationCommand(action: .highlight, target: "ERROR: Login failed")
+            ])
+        )
+        let equivalent = AnnotationItem.highlight(.init(
+            id: UUID(),
+            rect: NormalizedRect(x: 0.2, y: 0.24, width: 0.4, height: 0.1),
+            color: .red,
+            amount: 0.38
+        ))
+        let existing = AnnotationDocument(captureID: capture.id, items: [equivalent])
+
+        let duplicate = try await service.suggest(
+            prompt: "highlight ERROR: Login failed",
+            for: capture,
+            existingDocument: existing
+        )
+        XCTAssertTrue(duplicate.items.isEmpty)
+        XCTAssertEqual(duplicate.document.items.count, 1)
+
+        let moved = AnnotationDocument(
+            captureID: capture.id,
+            items: [.highlight(.init(
+                id: UUID(),
+                rect: NormalizedRect(x: 0.75, y: 0.75, width: 0.1, height: 0.1),
+                color: .red,
+                amount: 0.38
+            ))]
+        )
+        let fresh = try await service.suggest(
+            prompt: "highlight ERROR: Login failed",
+            for: capture,
+            existingDocument: moved
+        )
+        XCTAssertEqual(fresh.items.count, 1)
+        XCTAssertEqual(fresh.document.items.count, 2)
+    }
+
+    func testSmartAnnotationDeduplicatesRepeatedUnresolvedCommands() async throws {
+        let capture = try makeCapture()
+        let service = SmartVisualAnnotationService(
+            ocr: AnnotationOCRFixture(lines: []),
+            planner: AnnotationPlannerFixture(commands: [
+                SmartAnnotationCommand(action: .highlight, target: "missing target")
+            ])
+        )
+
+        let proposal = try await service.suggest(
+            prompt: "highlight missing target",
+            for: capture,
+            preferredLanguage: .english
+        )
+
+        XCTAssertTrue(proposal.items.isEmpty)
+        XCTAssertEqual(proposal.unresolvedTargets, ["missing target"])
+        XCTAssertEqual(proposal.engine.rawValue, SmartVisualEngine.visionRulesFallback.rawValue)
+    }
+
+    func testSmartAnnotationKeepsNeighboringHighlightsWithCloseCenters() async throws {
+        let capture = try makeCapture()
+        let lines = [
+            SmartVisualOCRLine(
+                text: "First",
+                bounds: NormalizedRect(x: 0.2, y: 0.2, width: 0.01, height: 0.05)
+            ),
+            SmartVisualOCRLine(
+                text: "Second",
+                bounds: NormalizedRect(x: 0.23, y: 0.2, width: 0.01, height: 0.05)
+            ),
+        ]
+        let service = SmartVisualAnnotationService(
+            ocr: AnnotationOCRFixture(lines: lines),
+            planner: AnnotationPlannerFixture(commands: [
+                SmartAnnotationCommand(action: .highlight, target: "First"),
+                SmartAnnotationCommand(action: .highlight, target: "Second"),
+            ])
+        )
+        let existing = AnnotationDocument(
+            captureID: capture.id,
+            items: [.highlight(.init(
+                id: UUID(),
+                rect: NormalizedRect(x: 0.19, y: 0.165, width: 0.03, height: 0.12),
+                color: .red,
+                amount: 0.38
+            ))]
+        )
+
+        let proposal = try await service.suggest(
+            prompt: "highlight First and highlight Second",
+            for: capture,
+            existingDocument: existing
+        )
+
+        XCTAssertEqual(proposal.items.count, 1)
+        XCTAssertEqual(proposal.document.items.count, 2)
+    }
+
     func testFinalAnnotationUIUsesDurableLifecyclePixelPreviewAndRealShortcuts() throws {
         let projectRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -3166,4 +3327,24 @@ private func reviewRecordedMedia(url: URL) throws -> RecordedMedia {
         originalURL: url,
         thumbnail: try TestImage.solid(width: 1, height: 1, color: .black)
     )
+}
+
+private struct AnnotationOCRFixture: SmartVisualOCRServicing {
+    let lines: [SmartVisualOCRLine]
+
+    func recognizeLines(in image: CGImage) async throws -> [SmartVisualOCRLine] {
+        lines
+    }
+}
+
+private struct AnnotationPlannerFixture: SmartVisualAnnotationPlanning {
+    let commands: [SmartAnnotationCommand]
+
+    func plan(
+        prompt: String,
+        language: SmartVisualLanguage,
+        ocrLines: [SmartVisualOCRLine]
+    ) async -> [SmartAnnotationCommand]? {
+        commands
+    }
 }

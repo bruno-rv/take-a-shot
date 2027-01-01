@@ -76,6 +76,114 @@ final class CaptureLibraryTests: XCTestCase {
         )
     }
 
+    func testWarmDecodableCacheInvalidatesInPlaceRestoredMtimeAtomicReplaceAndRepair() async throws {
+        let root = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CaptureLibraryStore(rootURL: root, ocr: ThrowingOCR())
+        let valid = try await store.persist(
+            image: TestImage.captured(width: 20, height: 12, kind: .display)
+        )
+        let victim = try await store.persist(
+            image: TestImage.captured(width: 24, height: 16, kind: .area)
+        )
+        let warmedIDs = try await store.load().map(\.id)
+        XCTAssertEqual(warmedIDs, [valid.id, victim.id])
+
+        let originalURL = root.appendingPathComponent(victim.originalFilename)
+        let originalBytes = try Data(contentsOf: originalURL)
+        XCTAssertTrue(isDecodableTestImage(at: originalURL))
+        let mtime = try XCTUnwrap(
+            try FileManager.default.attributesOfItem(atPath: originalURL.path)[.modificationDate] as? Date
+        )
+        try Data(repeating: 0x41, count: originalBytes.count).write(to: originalURL)
+        try FileManager.default.setAttributes(
+            [.modificationDate: mtime],
+            ofItemAtPath: originalURL.path
+        )
+        XCTAssertFalse(isDecodableTestImage(at: originalURL))
+
+        let afterInPlace = try await store.load()
+        XCTAssertEqual(afterInPlace.map(\.id), [valid.id])
+        let afterInPlaceIssues = await store.loadIssues()
+        XCTAssertEqual(
+            afterInPlaceIssues,
+            [CaptureLibraryLoadIssue(recordID: victim.id, reason: .corruptOriginal)]
+        )
+
+        try originalBytes.write(to: originalURL)
+        XCTAssertTrue(isDecodableTestImage(at: originalURL))
+        let afterRepairIDs = try await store.load().map(\.id)
+        let afterRepairIssues = await store.loadIssues()
+        XCTAssertEqual(afterRepairIDs, [valid.id, victim.id])
+        XCTAssertTrue(afterRepairIssues.isEmpty)
+
+        let replacement = originalURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(UUID().uuidString).tmp")
+        try Data("not an image".utf8).write(to: replacement)
+        let renamed = replacement.withUnsafeFileSystemRepresentation { source in
+            originalURL.withUnsafeFileSystemRepresentation { destination in
+                guard let source, let destination else { return Int32(-1) }
+                return Darwin.rename(source, destination)
+            }
+        }
+        XCTAssertEqual(renamed, 0)
+        XCTAssertFalse(isDecodableTestImage(at: originalURL))
+
+        let afterReplace = try await store.load()
+        XCTAssertEqual(afterReplace.map(\.id), [valid.id])
+        let afterReplaceIssues = await store.loadIssues()
+        XCTAssertEqual(
+            afterReplaceIssues,
+            [CaptureLibraryLoadIssue(recordID: victim.id, reason: .corruptOriginal)]
+        )
+    }
+
+    func testWarmDecodableCacheRejectsDeletedAndSymlinkedOriginal() async throws {
+        let root = temporaryDirectory()
+        let externalRoot = temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: externalRoot)
+        }
+        let store = CaptureLibraryStore(rootURL: root, ocr: ThrowingOCR())
+        let valid = try await store.persist(
+            image: TestImage.captured(width: 20, height: 12, kind: .display)
+        )
+        let deleted = try await store.persist(
+            image: TestImage.captured(width: 24, height: 16, kind: .area)
+        )
+        let linked = try await store.persist(
+            image: TestImage.captured(width: 18, height: 14, kind: .window)
+        )
+        let linkedWarmIDs = try await store.load().map(\.id)
+        XCTAssertEqual(
+            linkedWarmIDs,
+            [valid.id, deleted.id, linked.id]
+        )
+
+        try FileManager.default.removeItem(
+            at: root.appendingPathComponent(deleted.originalFilename)
+        )
+
+        let linkedURL = root.appendingPathComponent(linked.originalFilename)
+        let external = externalRoot.appendingPathComponent("valid.png")
+        try FileManager.default.copyItem(at: linkedURL, to: external)
+        try FileManager.default.removeItem(at: linkedURL)
+        try FileManager.default.createSymbolicLink(at: linkedURL, withDestinationURL: external)
+        XCTAssertTrue(isDecodableTestImage(at: linkedURL))
+
+        let loaded = try await store.load()
+        XCTAssertEqual(loaded.map(\.id), [valid.id])
+        let linkedIssues = await store.loadIssues()
+        XCTAssertEqual(
+            linkedIssues,
+            [
+                CaptureLibraryLoadIssue(recordID: deleted.id, reason: .missingOwnedFile),
+                CaptureLibraryLoadIssue(recordID: linked.id, reason: .missingOwnedFile),
+            ]
+        )
+    }
+
     func testRegisterCommittedMediaReloadsSearchesAndDeletesWithoutRecopyingOriginal() async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1924,4 +2032,20 @@ private extension TestImage {
             pixelSize: .init(width: width, height: height)
         )
     }
+}
+
+private func isDecodableTestImage(at url: URL) -> Bool {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          CGImageSourceGetStatus(source) == .statusComplete,
+          CGImageSourceGetCount(source) > 0,
+          let image = CGImageSourceCreateThumbnailAtIndex(
+            source,
+            0,
+            [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 64,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ] as CFDictionary
+          ) else { return false }
+    return image.width > 0 && image.height > 0
 }

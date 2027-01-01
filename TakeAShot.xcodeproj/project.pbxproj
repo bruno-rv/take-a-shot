@@ -35,6 +35,21 @@
 		E50000010000000000000001 /* AppRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000010000000000000011 /* AppRuntime.swift */; };
 		E50000010000000000000002 /* MenuBarViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000010000000000000012 /* MenuBarViews.swift */; };
 		E50000010000000000000003 /* ShortcutSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000010000000000000013 /* ShortcutSettingsView.swift */; };
+		A10000010000000000000001 /* CaptureAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000011 /* CaptureAssistant.swift */; };
+		A10000010000000000000002 /* CaptureAssistantWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000012 /* CaptureAssistantWindow.swift */; };
+		A10000010000000000000003 /* CaptureMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000013 /* CaptureMetadata.swift */; };
+		A10000010000000000000004 /* DocumentRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000014 /* DocumentRecognition.swift */; };
+		A10000010000000000000005 /* IntelligenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000015 /* IntelligenceStore.swift */; };
+		A10000010000000000000006 /* RecordingIntelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000016 /* RecordingIntelligence.swift */; };
+		A10000010000000000000007 /* RecordingIntelligenceWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000017 /* RecordingIntelligenceWindow.swift */; };
+		A10000010000000000000008 /* ScreenshotTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000018 /* ScreenshotTable.swift */; };
+		A10000010000000000000009 /* SmartRedaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000019 /* SmartRedaction.swift */; };
+		A1000001000000000000000A /* SmartRedactionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001000000000000001A /* SmartRedactionPanel.swift */; };
+		A1000001000000000000000B /* SmartSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001000000000000001B /* SmartSearch.swift */; };
+		A1000001000000000000000C /* SmartVisualAnnotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001000000000000001C /* SmartVisualAnnotation.swift */; };
+		A1000001000000000000000D /* SmartVisualCompare.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001000000000000001D /* SmartVisualCompare.swift */; };
+		A1000001000000000000000E /* IntelligenceActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001000000000000001E /* IntelligenceActions.swift */; };
+		A10000030000000000000001 /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000030000000000000011 /* AVKit.framework */; };
 		2A0000020000000000000001 /* CaptureGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0000020000000000000011 /* CaptureGeometryTests.swift */; };
 		2A0000020000000000000002 /* TestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0000020000000000000012 /* TestSupport.swift */; };
 		2A0000020000000000000003 /* AnnotationModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0000020000000000000013 /* AnnotationModelTests.swift */; };
@@ -50,6 +65,17 @@
 		D30000010000000000000002 /* PostCapturePanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30000010000000000000012 /* PostCapturePanelTests.swift */; };
 		E50000010000000000000004 /* AppRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000010000000000000014 /* AppRuntimeTests.swift */; };
 		F60000030000000000000001 /* TextInputKeyDecisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000030000000000000002 /* TextInputKeyDecisionTests.swift */; };
+		A10000020000000000000001 /* CaptureAssistantTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000011 /* CaptureAssistantTests.swift */; };
+		A10000020000000000000002 /* CaptureMetadataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000012 /* CaptureMetadataTests.swift */; };
+		A10000020000000000000003 /* DocumentRecognitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000013 /* DocumentRecognitionTests.swift */; };
+		A10000020000000000000004 /* IntelligenceStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000014 /* IntelligenceStoreTests.swift */; };
+		A10000020000000000000005 /* RecordingIntelligenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000015 /* RecordingIntelligenceTests.swift */; };
+		A10000020000000000000006 /* ScreenshotTableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000016 /* ScreenshotTableTests.swift */; };
+		A10000020000000000000007 /* SmartRedactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000017 /* SmartRedactionTests.swift */; };
+		A10000020000000000000008 /* SmartSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000018 /* SmartSearchTests.swift */; };
+		A10000020000000000000009 /* SmartVisualTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000019 /* SmartVisualTests.swift */; };
+		A1000002000000000000000A /* IntelligenceActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000001A /* IntelligenceActionsTests.swift */; };
+		A1000002000000000000000B /* SmartSearchIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000001B /* SmartSearchIndexTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -93,6 +119,21 @@
 		E50000010000000000000011 /* AppRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRuntime.swift; sourceTree = "<group>"; };
 		E50000010000000000000012 /* MenuBarViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarViews.swift; sourceTree = "<group>"; };
 		E50000010000000000000013 /* ShortcutSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutSettingsView.swift; sourceTree = "<group>"; };
+		A10000010000000000000011 /* CaptureAssistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAssistant.swift; sourceTree = "<group>"; };
+		A10000010000000000000012 /* CaptureAssistantWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAssistantWindow.swift; sourceTree = "<group>"; };
+		A10000010000000000000013 /* CaptureMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureMetadata.swift; sourceTree = "<group>"; };
+		A10000010000000000000014 /* DocumentRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentRecognition.swift; sourceTree = "<group>"; };
+		A10000010000000000000015 /* IntelligenceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntelligenceStore.swift; sourceTree = "<group>"; };
+		A10000010000000000000016 /* RecordingIntelligence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingIntelligence.swift; sourceTree = "<group>"; };
+		A10000010000000000000017 /* RecordingIntelligenceWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingIntelligenceWindow.swift; sourceTree = "<group>"; };
+		A10000010000000000000018 /* ScreenshotTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotTable.swift; sourceTree = "<group>"; };
+		A10000010000000000000019 /* SmartRedaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartRedaction.swift; sourceTree = "<group>"; };
+		A1000001000000000000001A /* SmartRedactionPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartRedactionPanel.swift; sourceTree = "<group>"; };
+		A1000001000000000000001B /* SmartSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSearch.swift; sourceTree = "<group>"; };
+		A1000001000000000000001C /* SmartVisualAnnotation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartVisualAnnotation.swift; sourceTree = "<group>"; };
+		A1000001000000000000001D /* SmartVisualCompare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartVisualCompare.swift; sourceTree = "<group>"; };
+		A1000001000000000000001E /* IntelligenceActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntelligenceActions.swift; sourceTree = "<group>"; };
+		A10000030000000000000011 /* AVKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
 		2A0000020000000000000010 /* TakeAShotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TakeAShotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A0000020000000000000011 /* CaptureGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureGeometryTests.swift; sourceTree = "<group>"; };
 		2A0000020000000000000012 /* TestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestSupport.swift; sourceTree = "<group>"; };
@@ -109,6 +150,17 @@
 		D30000010000000000000012 /* PostCapturePanelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostCapturePanelTests.swift; sourceTree = "<group>"; };
 		E50000010000000000000014 /* AppRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRuntimeTests.swift; sourceTree = "<group>"; };
 		F60000030000000000000002 /* TextInputKeyDecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextInputKeyDecisionTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000011 /* CaptureAssistantTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAssistantTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000012 /* CaptureMetadataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureMetadataTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000013 /* DocumentRecognitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentRecognitionTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000014 /* IntelligenceStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntelligenceStoreTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000015 /* RecordingIntelligenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingIntelligenceTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000016 /* ScreenshotTableTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotTableTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000017 /* SmartRedactionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartRedactionTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000018 /* SmartSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSearchTests.swift; sourceTree = "<group>"; };
+		A10000020000000000000019 /* SmartVisualTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartVisualTests.swift; sourceTree = "<group>"; };
+		A1000002000000000000001A /* IntelligenceActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntelligenceActionsTests.swift; sourceTree = "<group>"; };
+		A1000002000000000000001B /* SmartSearchIndexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSearchIndexTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -116,6 +168,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000030000000000000001 /* AVKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -167,6 +220,20 @@
 				E50000010000000000000011 /* AppRuntime.swift */,
 				E50000010000000000000012 /* MenuBarViews.swift */,
 				E50000010000000000000013 /* ShortcutSettingsView.swift */,
+				A10000010000000000000011 /* CaptureAssistant.swift */,
+				A10000010000000000000012 /* CaptureAssistantWindow.swift */,
+				A10000010000000000000013 /* CaptureMetadata.swift */,
+				A10000010000000000000014 /* DocumentRecognition.swift */,
+				A10000010000000000000015 /* IntelligenceStore.swift */,
+				A10000010000000000000016 /* RecordingIntelligence.swift */,
+				A10000010000000000000017 /* RecordingIntelligenceWindow.swift */,
+				A10000010000000000000018 /* ScreenshotTable.swift */,
+				A10000010000000000000019 /* SmartRedaction.swift */,
+				A1000001000000000000001A /* SmartRedactionPanel.swift */,
+				A1000001000000000000001B /* SmartSearch.swift */,
+				A1000001000000000000001C /* SmartVisualAnnotation.swift */,
+				A1000001000000000000001D /* SmartVisualCompare.swift */,
+				A1000001000000000000001E /* IntelligenceActions.swift */,
 				9A9000010000000000000012 /* RecordingUsage.plist */,
 				2A0000010000000000000017 /* Assets.xcassets */,
 				2A0000010000000000000032 /* Preview Content */,
@@ -209,6 +276,17 @@
 				D30000010000000000000012 /* PostCapturePanelTests.swift */,
 				E50000010000000000000014 /* AppRuntimeTests.swift */,
 				F60000030000000000000002 /* TextInputKeyDecisionTests.swift */,
+				A10000020000000000000011 /* CaptureAssistantTests.swift */,
+				A10000020000000000000012 /* CaptureMetadataTests.swift */,
+				A10000020000000000000013 /* DocumentRecognitionTests.swift */,
+				A10000020000000000000014 /* IntelligenceStoreTests.swift */,
+				A10000020000000000000015 /* RecordingIntelligenceTests.swift */,
+				A10000020000000000000016 /* ScreenshotTableTests.swift */,
+				A10000020000000000000017 /* SmartRedactionTests.swift */,
+				A10000020000000000000018 /* SmartSearchTests.swift */,
+				A10000020000000000000019 /* SmartVisualTests.swift */,
+				A1000002000000000000001A /* IntelligenceActionsTests.swift */,
+				A1000002000000000000001B /* SmartSearchIndexTests.swift */,
 			);
 			path = TakeAShotTests;
 			sourceTree = "<group>";
@@ -339,6 +417,20 @@
 				E50000010000000000000001 /* AppRuntime.swift in Sources */,
 				E50000010000000000000002 /* MenuBarViews.swift in Sources */,
 				E50000010000000000000003 /* ShortcutSettingsView.swift in Sources */,
+				A10000010000000000000001 /* CaptureAssistant.swift in Sources */,
+				A10000010000000000000002 /* CaptureAssistantWindow.swift in Sources */,
+				A10000010000000000000003 /* CaptureMetadata.swift in Sources */,
+				A10000010000000000000004 /* DocumentRecognition.swift in Sources */,
+				A10000010000000000000005 /* IntelligenceStore.swift in Sources */,
+				A10000010000000000000006 /* RecordingIntelligence.swift in Sources */,
+				A10000010000000000000007 /* RecordingIntelligenceWindow.swift in Sources */,
+				A10000010000000000000008 /* ScreenshotTable.swift in Sources */,
+				A10000010000000000000009 /* SmartRedaction.swift in Sources */,
+				A1000001000000000000000A /* SmartRedactionPanel.swift in Sources */,
+				A1000001000000000000000B /* SmartSearch.swift in Sources */,
+				A1000001000000000000000C /* SmartVisualAnnotation.swift in Sources */,
+				A1000001000000000000000D /* SmartVisualCompare.swift in Sources */,
+				A1000001000000000000000E /* IntelligenceActions.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -361,6 +453,17 @@
 				D30000010000000000000002 /* PostCapturePanelTests.swift in Sources */,
 				E50000010000000000000004 /* AppRuntimeTests.swift in Sources */,
 				F60000030000000000000001 /* TextInputKeyDecisionTests.swift in Sources */,
+				A10000020000000000000001 /* CaptureAssistantTests.swift in Sources */,
+				A10000020000000000000002 /* CaptureMetadataTests.swift in Sources */,
+				A10000020000000000000003 /* DocumentRecognitionTests.swift in Sources */,
+				A10000020000000000000004 /* IntelligenceStoreTests.swift in Sources */,
+				A10000020000000000000005 /* RecordingIntelligenceTests.swift in Sources */,
+				A10000020000000000000006 /* ScreenshotTableTests.swift in Sources */,
+				A10000020000000000000007 /* SmartRedactionTests.swift in Sources */,
+				A10000020000000000000008 /* SmartSearchTests.swift in Sources */,
+				A10000020000000000000009 /* SmartVisualTests.swift in Sources */,
+				A1000002000000000000000A /* IntelligenceActionsTests.swift in Sources */,
+				A1000002000000000000000B /* SmartSearchIndexTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
