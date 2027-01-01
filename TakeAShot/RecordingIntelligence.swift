@@ -305,6 +305,7 @@ actor LocalRecordingIntelligenceService: RecordingIntelligenceServicing {
         guard let installationRequest = try await AssetInventory.assetInstallationRequest(
             supporting: [transcriber]
         ) else {
+            if await AssetInventory.status(forModules: [transcriber]) == .installed { return }
             throw RecordingIntelligenceError.speechModelInstallationUnavailable
         }
         try Task.checkCancellation()
@@ -318,10 +319,45 @@ actor LocalRecordingIntelligenceService: RecordingIntelligenceServicing {
             )
         }
         try Task.checkCancellation()
+        guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
+            throw RecordingIntelligenceError.speechModelInstallationUnavailable
+        }
         #else
         throw RecordingIntelligenceError.unsupportedOperatingSystem
         #endif
     }
+
+    #if canImport(Speech)
+    @available(macOS 26, *)
+    func registerPreinstalledSpeechModule(
+        _ transcriber: SpeechTranscriber,
+        locale: Locale
+    ) async throws {
+        let status = await AssetInventory.status(forModules: [transcriber])
+        if status == .installed { return }
+        guard status == .supported else {
+            throw RecordingIntelligenceError.speechModelUnavailable
+        }
+        let installedLocales = await SpeechTranscriber.installedLocales
+        guard installedLocales.contains(where: { Self.sameLocale($0, as: locale) }) else {
+            throw RecordingIntelligenceError.speechModelUnavailable
+        }
+        try Task.checkCancellation()
+        do {
+            _ = try await AssetInventory.assetInstallationRequest(supporting: [transcriber])
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw RecordingIntelligenceError.speechModelInstallationFailed(
+                error.localizedDescription
+            )
+        }
+        try Task.checkCancellation()
+        guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
+            throw RecordingIntelligenceError.speechModelUnavailable
+        }
+    }
+    #endif
 
     private func extractAudio(
         from url: URL,
@@ -442,9 +478,7 @@ actor LocalRecordingIntelligenceService: RecordingIntelligenceServicing {
                 locale: supportedLocale,
                 preset: .timeIndexedTranscriptionWithAlternatives
             )
-            guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
-                throw RecordingIntelligenceError.speechModelUnavailable
-            }
+            try await registerPreinstalledSpeechModule(transcriber, locale: supportedLocale)
             let audioFile = try AVAudioFile(forReading: audioURL)
             let analyzer = try await SpeechAnalyzer(
                 inputAudioFile: audioFile,
@@ -503,6 +537,13 @@ actor LocalRecordingIntelligenceService: RecordingIntelligenceServicing {
             String(information.st_size),
             modification,
         ].joined(separator: ":")
+    }
+
+    private static func sameLocale(_ lhs: Locale, as rhs: Locale) -> Bool {
+        func normalized(_ locale: Locale) -> String {
+            locale.identifier.replacingOccurrences(of: "-", with: "_").lowercased()
+        }
+        return normalized(lhs) == normalized(rhs)
     }
 }
 

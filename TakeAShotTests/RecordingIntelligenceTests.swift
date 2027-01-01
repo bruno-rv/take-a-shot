@@ -1,6 +1,9 @@
 import Combine
 import Foundation
 import XCTest
+#if canImport(Speech)
+import Speech
+#endif
 @testable import TakeAShot
 
 final class RecordingIntelligenceTests: XCTestCase {
@@ -151,6 +154,33 @@ final class RecordingIntelligenceTests: XCTestCase {
         XCTAssertEqual(countAfterInstall, 1)
         withExtendedLifetime(cancellable) {}
     }
+
+#if canImport(Speech)
+    func testPreinstalledSpeechAssetRevalidationDoesNotDownload() async throws {
+        guard #available(macOS 26, *) else {
+            throw XCTSkip("SpeechTranscriber requires macOS 26 or later.")
+        }
+        let installedLocales = await SpeechTranscriber.installedLocales
+        guard let installedLocale = installedLocales.first,
+              let supportedLocale = await SpeechTranscriber.supportedLocale(
+                  equivalentTo: installedLocale
+              ) else {
+            throw XCTSkip("No installed SpeechTranscriber locale is available on this system.")
+        }
+        let transcriber = SpeechTranscriber(
+            locale: supportedLocale,
+            preset: .timeIndexedTranscriptionWithAlternatives
+        )
+        guard await AssetInventory.status(forModules: [transcriber]) == .supported else {
+            throw XCTSkip("The selected SpeechTranscriber asset is not in the preinstalled state.")
+        }
+
+        let service = LocalRecordingIntelligenceService()
+        try await service.registerPreinstalledSpeechModule(transcriber, locale: supportedLocale)
+        let finalStatus = await AssetInventory.status(forModules: [transcriber])
+        XCTAssertEqual(finalStatus, .installed)
+    }
+#endif
 }
 
 private struct ImmediateRecordingIntelligenceService: RecordingIntelligenceServicing {
