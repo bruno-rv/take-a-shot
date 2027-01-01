@@ -8,6 +8,33 @@ import XCTest
 @testable import TakeAShot
 
 final class AnnotationModelTests: XCTestCase {
+    func testSmartAnnotationRejectsDocumentChangedAfterRenderedImageWasCaptured() throws {
+        let capture = try makeCapture()
+        let source = AnnotationDocument(
+            captureID: capture.id,
+            cropRect: NormalizedRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+        )
+        let changed = AnnotationDocument(
+            captureID: capture.id,
+            cropRect: NormalizedRect(x: 0.2, y: 0.1, width: 0.7, height: 0.8)
+        )
+
+        XCTAssertFalse(
+            SmartVisualAnnotationView.isCurrent(
+                sourceDocument: source,
+                currentCaptureID: capture.id,
+                currentDocument: changed
+            )
+        )
+        XCTAssertTrue(
+            SmartVisualAnnotationView.isCurrent(
+                sourceDocument: source,
+                currentCaptureID: capture.id,
+                currentDocument: source
+            )
+        )
+    }
+
     func testSmartAnnotationDeduplicatesModelAndLocalTargetButKeepsDistinctActions() async throws {
         let capture = try makeCapture()
         let line = SmartVisualOCRLine(

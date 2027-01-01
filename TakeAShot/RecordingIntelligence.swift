@@ -689,7 +689,9 @@ final class RecordingIntelligenceController: ObservableObject {
             do {
                 let analyzed = try await service.analyze(request: request) { [weak self] progress in
                     Task { @MainActor [weak self] in
-                        guard let self, self.operationID == id else { return }
+                        guard let self,
+                              self.operationID == id,
+                              case .processing = self.state else { return }
                         self.progress = progress
                         self.state = .processing(progress.phase)
                     }

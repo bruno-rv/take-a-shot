@@ -97,6 +97,20 @@ struct IntelligenceSearchCoordinator {
     }
 }
 
+struct IntelligenceSearchGeneration: Equatable, Sendable {
+    private(set) var value = 0
+
+    @discardableResult
+    mutating func next() -> Int {
+        value &+= 1
+        return value
+    }
+
+    func accepts(_ token: Int) -> Bool {
+        token == value
+    }
+}
+
 @MainActor
 final class IntelligenceActions: ObservableObject {
     weak var appState: AppState?
@@ -144,10 +158,7 @@ final class IntelligenceActions: ObservableObject {
             self.closeRedactionWindow()
             let actions = SmartRedactionReviewActions(
                 copyPNG: { data in
-                    guard let image = NSImage(data: data) else {
-                        throw SmartRedactionError.encodingFailed
-                    }
-                    try AppClipboard.write(image)
+                    try Self.writeReviewedPNG(data)
                 },
                 savePNG: { data in
                     try await Self.savePNG(data, title: "redacted")
@@ -177,6 +188,10 @@ final class IntelligenceActions: ObservableObject {
                 capture: input.capture,
                 document: input.document
             )
+            guard appState.activeCapture?.id == input.capture.id,
+                  appState.annotationEditor.document == input.document else {
+                throw SmartAnnotationError.staleCapture
+            }
             let renderedCapture = CapturedImage(
                 id: input.capture.id,
                 kind: input.capture.kind,
@@ -189,6 +204,7 @@ final class IntelligenceActions: ObservableObject {
             self.annotationWindow = nil
             let root = SmartVisualAnnotationView(
                 capture: renderedCapture,
+                sourceDocument: input.document,
                 editorModel: appState.annotationEditor,
                 onClose: { [weak self] in
                     self?.annotationWindow?.close()
@@ -375,6 +391,29 @@ final class IntelligenceActions: ObservableObject {
         try data.write(to: url, options: .atomic)
     }
 
+    static func writeReviewedPNG(
+        _ data: Data,
+        to pasteboard: NSPasteboard = .general
+    ) throws {
+        guard !data.isEmpty else {
+            throw CaptureError.captureFailed(
+                "Could not write the reviewed PNG to the clipboard. Try copying again."
+            )
+        }
+        let item = NSPasteboardItem()
+        guard item.setData(data, forType: .png) else {
+            throw CaptureError.captureFailed(
+                "Could not write the reviewed PNG to the clipboard. Try copying again."
+            )
+        }
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([item]) else {
+            throw CaptureError.captureFailed(
+                "Could not write the reviewed PNG to the clipboard. Try copying again."
+            )
+        }
+    }
+
     private static func safeFilename(_ value: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(.init(charactersIn: "-_"))
         let words = value.components(separatedBy: allowed.inverted).filter { !$0.isEmpty }
@@ -468,6 +507,7 @@ private struct SmartSearchView: View {
     @State private var collections: [SmartCollection] = []
     @State private var isSearching = false
     @State private var activeCollection: SmartCollection?
+    @State private var searchGeneration = IntelligenceSearchGeneration()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -502,7 +542,9 @@ private struct SmartSearchView: View {
             }
         }
         .padding(18)
-        .task { await searchNow() }
+        .task(id: searchGeneration.value) {
+            await searchNow(generation: searchGeneration.value)
+        }
     }
 
     private var collectionList: some View {
@@ -519,8 +561,7 @@ private struct SmartSearchView: View {
                             Button {
                                 query = ""
                                 activeCollection = collection
-                                let filtered = coordinator.query(for: collection, mode: mode)
-                                Task { await searchNow(for: filtered) }
+                                searchGeneration.next()
                             } label: {
                                 HStack {
                                     Text(collection.title)
@@ -574,23 +615,24 @@ private struct SmartSearchView: View {
 
     private func search() {
         activeCollection = nil
-        Task { await searchNow() }
+        searchGeneration.next()
     }
 
-    private func searchNow() async {
+    private func searchNow(generation: Int) async {
         isSearching = true
-        let snapshot = await coordinator.run(text: query, mode: mode)
+        let snapshot: (results: [SmartSearchResult], collections: [SmartCollection])
+        if let activeCollection {
+            let request = coordinator.query(for: activeCollection, mode: mode)
+            async let matches = coordinator.search(request)
+            async let groups = coordinator.collections(request)
+            snapshot = (await matches, await groups)
+        } else {
+            let result = await coordinator.run(text: query, mode: mode)
+            snapshot = (result.results, result.collections)
+        }
+        guard !Task.isCancelled, searchGeneration.accepts(generation) else { return }
         results = snapshot.results
         collections = snapshot.collections
-        isSearching = false
-    }
-
-    private func searchNow(for request: SmartSearchQuery) async {
-        isSearching = true
-        async let matches = coordinator.search(request)
-        async let groups = coordinator.collections(request)
-        results = await matches
-        collections = await groups
         isSearching = false
     }
 }

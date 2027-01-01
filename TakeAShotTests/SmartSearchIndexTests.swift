@@ -12,7 +12,7 @@ final class SmartSearchIndexTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let metadata = CaptureMetadata(
             title: "Planeamento", category: "Document", tags: ["project:Atlas"],
-            summary: "Previsão trimestral", language: "pt", generator: "test"
+            summary: "Resumo", language: "pt", generator: "test"
         )
         let provider = LibraryEmbeddingProvider()
         let first = CaptureLibraryStore(
@@ -49,6 +49,12 @@ final class SmartSearchIndexTests: XCTestCase {
             smartSearchEmbeddingProvider: provider
         )
         _ = try await relaunched.load()
+        let literalResults = await relaunched.smartSearch(
+            .init(text: "trimestral", mode: .literalOnly)
+        )
+        XCTAssertEqual(literalResults.map(\.record.id), [capture.id])
+        XCTAssertEqual(literalResults.first?.record.ocrText, "previsão trimestral")
+        XCTAssertTrue(literalResults.first?.matches.contains(where: { $0.field == .text }) == true)
         let results = await relaunched.smartSearch(
             .init(text: "previsão", mode: .semanticOnly)
         )

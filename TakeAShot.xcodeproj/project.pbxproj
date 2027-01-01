@@ -49,6 +49,7 @@
 		A1000001000000000000000C /* SmartVisualAnnotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001000000000000001C /* SmartVisualAnnotation.swift */; };
 		A1000001000000000000000D /* SmartVisualCompare.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001000000000000001D /* SmartVisualCompare.swift */; };
 		A1000001000000000000000E /* IntelligenceActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001000000000000001E /* IntelligenceActions.swift */; };
+		A10000030000000000000001 /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000030000000000000011 /* AVKit.framework */; };
 		2A0000020000000000000001 /* CaptureGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0000020000000000000011 /* CaptureGeometryTests.swift */; };
 		2A0000020000000000000002 /* TestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0000020000000000000012 /* TestSupport.swift */; };
 		2A0000020000000000000003 /* AnnotationModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0000020000000000000013 /* AnnotationModelTests.swift */; };
@@ -132,6 +133,7 @@
 		A1000001000000000000001C /* SmartVisualAnnotation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartVisualAnnotation.swift; sourceTree = "<group>"; };
 		A1000001000000000000001D /* SmartVisualCompare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartVisualCompare.swift; sourceTree = "<group>"; };
 		A1000001000000000000001E /* IntelligenceActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntelligenceActions.swift; sourceTree = "<group>"; };
+		A10000030000000000000011 /* AVKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
 		2A0000020000000000000010 /* TakeAShotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TakeAShotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A0000020000000000000011 /* CaptureGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureGeometryTests.swift; sourceTree = "<group>"; };
 		2A0000020000000000000012 /* TestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestSupport.swift; sourceTree = "<group>"; };
@@ -166,6 +168,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000030000000000000001 /* AVKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

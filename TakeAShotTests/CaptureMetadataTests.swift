@@ -195,6 +195,36 @@ final class CaptureMetadataTests: XCTestCase {
         XCTAssertEqual(result, repeated)
     }
 
+    func testSensitiveTokensAreMaskedBeforeFallbackAndRejectedFromMetadata() async throws {
+        let token = "sk-abcdefghijklmnopqrstuvwxyz123456"
+        let text = "Release notes\nAPI key: \(token)\n\(token)\nDashboard deployment"
+        let fallbackResult = try await fallback.generate(text: text, sourceTitle: "Area capture")
+        let fallbackFields = [fallbackResult.title, fallbackResult.summary] + fallbackResult.tags
+        XCTAssertFalse(fallbackFields.joined(separator: " ").contains(token))
+
+        let generator = LocalMetadataGenerator(
+            repairingModel: { _, _, _, _, _ in
+                ("API key: \(token)", "Document", ["release"], "Safe summary")
+            },
+            languageProvider: { .english }
+        )
+        let rejected = try await generator.generate(text: text, sourceTitle: "Area capture")
+        XCTAssertEqual(rejected.generator, "extractive")
+        XCTAssertFalse(([rejected.title, rejected.summary] + rejected.tags).joined(separator: " ").contains(token))
+    }
+
+    func testSensitiveCachedTitleUsesFallbackExportName() async {
+        let id = UUID()
+        let exporter = LiveAppCaptureExporter { _ in
+            "API key: sk-abcdefghijklmnopqrstuvwxyz123456"
+        }
+        let suggested = await exporter.suggestedName(
+            for: AnnotationDocument(captureID: id),
+            format: .png
+        )
+        XCTAssertEqual(suggested, "TakeAShot-\(id.uuidString).png")
+    }
+
     func testExtractiveCategoriesUseContentAndLayout() async throws {
         for (text, category) in [
             ("SELECT id, name\nFROM customers\nWHERE active = true", "Code"),

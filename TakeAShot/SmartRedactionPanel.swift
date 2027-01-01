@@ -124,6 +124,12 @@ struct SmartRedactionReviewView: View {
             )
             .font(.callout)
             .foregroundStyle(.secondary)
+            if let warning = analysis.automaticDetectionWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)

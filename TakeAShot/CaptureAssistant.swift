@@ -499,8 +499,14 @@ struct LocalCaptureAssistantReasoner: CaptureAssistantReasoning {
         lineCount: Int,
         trustedReferences: [Int]? = nil
     ) -> CaptureAssistantAnswer? {
-        let text = answer.text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
-            .map(String.init).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = answer.text.unicodeScalars.filter { scalar in
+            scalar == "\t" || scalar == "\n" || scalar == "\r"
+                || !CharacterSet.controlCharacters.contains(scalar)
+        }
+        .map(String.init).joined()
+        .replacingOccurrences(of: "\r\n", with: "\n")
+        .replacingOccurrences(of: "\r", with: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.unicodeScalars.count <= 4_000 else { return nil }
         let references: [Int]
         if let trustedReferences {
@@ -866,7 +872,7 @@ final class CaptureAssistantCoordinator {
         }
     }
 
-    private static func ocrFailureNotice(language: AILanguage) -> String {
+    static func ocrFailureNotice(language: AILanguage) -> String {
         switch language {
         case .german: "Kein Screenshot-Text wurde außerhalb dieses Mac gesendet"
         case .spanish: "No se envió texto de la captura fuera de este Mac"

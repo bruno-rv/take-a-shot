@@ -341,10 +341,12 @@ private func makeRecordingIntelligenceWindow(
     createdWindow.center()
     createdWindow.isReleasedWhenClosed = false
     createdWindow.setAccessibilityLabel("Recording Intelligence")
-    return RecordingIntelligenceWindowController(
+    let windowController = RecordingIntelligenceWindowController(
         window: createdWindow,
         controller: controller,
         stopPlayback: { player.pause() },
         onClose: onClose
     )
+    controller.start()
+    return windowController
 }

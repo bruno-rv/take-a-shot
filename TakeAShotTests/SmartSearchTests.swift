@@ -139,16 +139,44 @@ final class SmartSearchTests: XCTestCase {
         let collections = SmartSearchEngine().collections(in: documents)
         let finance = collections.first { $0.dimension == .tag && $0.value == "finance" }
         let atlas = collections.first { $0.dimension == .project && $0.value == "Atlas" }
+        XCTAssertEqual(collections.filter { $0.title == "finance" }.count, 1)
+        XCTAssertEqual(finance?.dimension, .tag)
         XCTAssertEqual(finance?.count, 3)
         XCTAssertEqual(atlas?.count, 2)
         XCTAssertEqual(atlas?.query.project, "Atlas")
+    }
+
+    func testSemanticOnlyUsesLiteralFallbackOnlyForUnembeddedPassages() async {
+        let queryVectorProvider = TestEmbeddingProvider { _, _ in [1, 0] }
+        let unembeddedMatch = fixture(
+            title: "Legacy passage",
+            text: "needle",
+            passages: [
+                SmartSearchPassage(ordinal: 0, text: "needle"),
+                SmartSearchPassage(ordinal: 1, text: "other", embedding: [0, 1]),
+            ]
+        )
+        let embeddedMatch = fixture(
+            title: "Embedded passage",
+            text: "needle",
+            passages: [SmartSearchPassage(ordinal: 0, text: "needle", embedding: [0, 1])]
+        )
+        let results = await SmartSearchEngine(
+            embeddingProvider: queryVectorProvider,
+            semanticThreshold: 0.9
+        ).search(
+            .init(text: "needle", mode: .semanticOnly),
+            in: [embeddedMatch, unembeddedMatch]
+        )
+        XCTAssertEqual(results.map(\.record.title), ["Legacy passage"])
     }
 
     private func fixture(
         title: String,
         text: String,
         tags: [String] = [],
-        passage: SmartSearchPassage? = nil
+        passage: SmartSearchPassage? = nil,
+        passages: [SmartSearchPassage]? = nil
     ) -> SmartSearchDocument {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let id = UUID()
@@ -167,7 +195,10 @@ final class SmartSearchTests: XCTestCase {
             ocrText: text,
             tags: tags
         )
-        return SmartSearchDocument(record: record, passages: passage.map { [$0] } ?? [])
+        return SmartSearchDocument(
+            record: record,
+            passages: passages ?? passage.map { [$0] } ?? []
+        )
     }
 }
 

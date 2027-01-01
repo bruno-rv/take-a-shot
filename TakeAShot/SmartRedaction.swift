@@ -70,13 +70,16 @@ struct SmartRedactionSelection: Sendable {
 struct SmartRedactionAnalysis: Sendable {
     let suggestions: [SmartRedactionSuggestion]
     fileprivate let ocrLines: [OCRLine]
+    let automaticDetectionWarning: String?
 
     init(
         suggestions: [SmartRedactionSuggestion],
-        ocrLines: [OCRLine] = []
+        ocrLines: [OCRLine] = [],
+        automaticDetectionWarning: String? = nil
     ) {
         self.suggestions = suggestions
         self.ocrLines = ocrLines
+        self.automaticDetectionWarning = automaticDetectionWarning
     }
 }
 
@@ -106,6 +109,11 @@ enum SmartRedactionError: Error, Equatable, LocalizedError, Sendable {
 struct SmartRedactionEngine: Sendable {
     typealias FaceReader = @Sendable (CGImage) throws -> [NormalizedRect]
 
+    private struct DetectionPart<Value: Sendable>: Sendable {
+        let value: Value
+        let warning: String?
+    }
+
     private let ocr: any DocumentRecognizing
     private let faceReader: FaceReader
 
@@ -126,15 +134,47 @@ struct SmartRedactionEngine: Sendable {
         let ocr = ocr
         let faceReader = faceReader
         return try await Task.detached(priority: .userInitiated) {
-            async let lines = ocr.recognizeLines(in: image)
-            let faces = try faceReader(image)
-            let recognizedLines = try await lines
+            async let ocrPart = Self.detectOCR(ocr, image: image)
+            async let facePart = Self.detectFaces(faceReader, image: image)
+            let ocrResult = try await ocrPart
+            let faceResult = try await facePart
             try Task.checkCancellation()
+            let warnings = [ocrResult.warning, faceResult.warning].compactMap { $0 }
+            let warning = warnings.isEmpty
+                ? nil
+                : "Automatic redaction is incomplete. \(warnings.joined(separator: " ")) Manual areas remain available."
             return SmartRedactionAnalysis(
-                suggestions: Self.suggestions(lines: recognizedLines, faces: faces),
-                ocrLines: recognizedLines
+                suggestions: Self.suggestions(lines: ocrResult.value, faces: faceResult.value),
+                ocrLines: ocrResult.value,
+                automaticDetectionWarning: warning
             )
         }.value
+    }
+
+    private static func detectOCR(
+        _ ocr: any DocumentRecognizing,
+        image: CGImage
+    ) async throws -> DetectionPart<[OCRLine]> {
+        do {
+            return DetectionPart(value: try await ocr.recognizeLines(in: image), warning: nil)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return DetectionPart(value: [], warning: "OCR detection failed.")
+        }
+    }
+
+    private static func detectFaces(
+        _ faceReader: @escaping FaceReader,
+        image: CGImage
+    ) async throws -> DetectionPart<[NormalizedRect]> {
+        do {
+            return DetectionPart(value: try faceReader(image), warning: nil)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return DetectionPart(value: [], warning: "Face detection failed.")
+        }
     }
 
     func apply(

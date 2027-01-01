@@ -1486,7 +1486,12 @@ actor CaptureLibraryStore {
         }
         return visibleRecords.map { record in
             let indexed = analysis[record.id]
-            let metadata = indexed?.metadata ?? record.metadata
+            var searchRecord = record
+            if let indexed {
+                searchRecord.metadata = indexed.metadata
+                searchRecord.ocrText = indexed.text
+            }
+            let metadata = searchRecord.metadata
             let smartMetadata = SmartSearchMetadata(
                 title: metadata?.title ?? "",
                 category: metadata?.category ?? "",
@@ -1523,7 +1528,7 @@ actor CaptureLibraryStore {
                 passages = []
             }
             return SmartSearchDocument(
-                record: record,
+                record: searchRecord,
                 metadata: smartMetadata,
                 passages: passages
             )

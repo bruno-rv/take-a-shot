@@ -16,7 +16,7 @@ final class CaptureAssistantWindowState: ObservableObject {
     @Published private(set) var notice: String?
     @Published private(set) var status: String?
 
-    var hasReviewableContent: Bool { context != nil && !isLoading && failure == nil }
+    var hasReviewableContent: Bool { context != nil && !isLoading }
 
     func begin(_ action: CaptureAssistantAction) {
         self.action = action
@@ -36,7 +36,10 @@ final class CaptureAssistantWindowState: ObservableObject {
         self.context = context
         isLoading = false
         failure = nil
-        notice = context.ocrError.map { "OCR could not read this image: \($0)" }
+        notice = context.ocrError.map {
+            let language = AILanguage.current.resolved(for: $0)
+            return CaptureAssistantCoordinator.ocrFailureNotice(language: language)
+        }
     }
 
     func setCopyPreview(_ value: String) {
@@ -48,6 +51,7 @@ final class CaptureAssistantWindowState: ObservableObject {
     }
 
     func setAnswer(_ value: CaptureAssistantAnswer) {
+        failure = nil
         answer = value
         highlightedLineNumbers = Set(value.lineReferences)
         notice = value.notice
@@ -59,6 +63,7 @@ final class CaptureAssistantWindowState: ObservableObject {
     }
 
     func setStatus(_ value: String) {
+        failure = nil
         status = value
     }
 
@@ -258,19 +263,17 @@ private struct CaptureAssistantView: View {
                 }
             }
 
-            if state.isLoading {
+            if state.isLoading && state.context == nil {
                 ProgressView("Preparing the final screenshot and reading it locally…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let failure = state.failure {
-                ContentUnavailableView {
-                    Label("Screenshot assistant failed", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(failure)
-                } actions: {
-                    Button("Close") { controller.close() }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let context = state.context {
+                if let failure = state.failure {
+                    HStack {
+                        Label(failure, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                    }
+                }
                 HStack(alignment: .top, spacing: 16) {
                     CaptureAssistantImagePreview(
                         image: context.image,
@@ -282,6 +285,15 @@ private struct CaptureAssistantView: View {
                     detailPanel(context: context)
                         .frame(width: 410)
                 }
+            } else if let failure = state.failure {
+                ContentUnavailableView {
+                    Label("Screenshot assistant failed", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(failure)
+                } actions: {
+                    Button("Close") { controller.close() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             Divider()

@@ -134,6 +134,75 @@ final class SmartRedactionTests: XCTestCase {
         XCTAssertEqual(face.bounds.y + face.bounds.height, 1, accuracy: 0.0001)
     }
 
+    func testFaceFailureKeepsOCRSuggestionsAndExposesIncompleteWarning() async throws {
+        let line = OCRLine(
+            text: "email jane@example.com",
+            bounds: NormalizedRect(x: 0.1, y: 0.2, width: 0.4, height: 0.1),
+            confidence: 0.9
+        )
+        let engine = SmartRedactionEngine(
+            ocr: StubRedactorOCR(lines: [line]),
+            faceReader: { _ in throw RedactionRecognitionError.failed }
+        )
+
+        let analysis = try await engine.analyze(
+            try TestImage.solid(width: 200, height: 100, color: .white)
+        )
+
+        XCTAssertTrue(analysis.suggestions.contains { $0.kind == .email })
+        XCTAssertTrue(analysis.automaticDetectionWarning?.contains("Face detection failed") == true)
+    }
+
+    func testOCRFailureKeepsFaceSuggestionsAndExposesIncompleteWarning() async throws {
+        let engine = SmartRedactionEngine(
+            ocr: FailingRedactorOCR(),
+            faceReader: { _ in [NormalizedRect(x: 0.2, y: 0.2, width: 0.2, height: 0.2)] }
+        )
+
+        let analysis = try await engine.analyze(
+            try TestImage.solid(width: 200, height: 100, color: .white)
+        )
+
+        XCTAssertTrue(analysis.suggestions.contains { $0.kind == .face })
+        XCTAssertTrue(analysis.automaticDetectionWarning?.contains("OCR detection failed") == true)
+    }
+
+    func testAnalysisPropagatesCancellationInsteadOfConvertingItToWarning() async throws {
+        let engine = SmartRedactionEngine(
+            ocr: FailingRedactorOCR(cancellation: true),
+            faceReader: { _ in [] }
+        )
+
+        do {
+            _ = try await engine.analyze(
+                try TestImage.solid(width: 200, height: 100, color: .white)
+            )
+            XCTFail("Cancellation must propagate to the caller")
+        } catch is CancellationError {
+            // Expected: cancellation is not a partial detection warning.
+        }
+    }
+
+    func testBothAutomaticFailuresLeaveManualRedactionAvailable() async throws {
+        let engine = SmartRedactionEngine(
+            ocr: FailingRedactorOCR(),
+            faceReader: { _ in throw RedactionRecognitionError.failed }
+        )
+        let source = try TestImage.solid(width: 200, height: 100, color: .white)
+        let analysis = try await engine.analyze(source)
+
+        XCTAssertTrue(analysis.suggestions.isEmpty)
+        XCTAssertTrue(analysis.automaticDetectionWarning?.contains("incomplete") == true)
+        let output = try engine.apply(
+            SmartRedactionSelection(
+                manualRects: [NormalizedRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2)]
+            ),
+            to: analysis,
+            source: source
+        )
+        XCTAssertEqual(output.appliedRects.count, 1)
+    }
+
     func testSensitiveOCRLineIsRemovedWhileUnrelatedLineSurvives() throws {
         let sensitive = OCRLine(
             text: "email jane@example.com",
@@ -266,6 +335,27 @@ private struct StubRedactorOCR: DocumentRecognizing {
 
     func recognizeLines(in image: CGImage) async throws -> [OCRLine] {
         lines
+    }
+}
+
+private enum RedactionRecognitionError: Error {
+    case failed
+}
+
+private struct FailingRedactorOCR: DocumentRecognizing {
+    let cancellation: Bool
+
+    init(cancellation: Bool = false) {
+        self.cancellation = cancellation
+    }
+
+    func recognizeText(in image: CGImage) async throws -> String {
+        try await recognizeLines(in: image).map(\.text).joined(separator: "\n")
+    }
+
+    func recognizeLines(in image: CGImage) async throws -> [OCRLine] {
+        if cancellation { throw CancellationError() }
+        throw RedactionRecognitionError.failed
     }
 }
 

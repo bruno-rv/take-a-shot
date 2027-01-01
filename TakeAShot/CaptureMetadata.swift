@@ -222,6 +222,30 @@ struct CaptureMetadata: Codable, Equatable, Sendable {
     let generator: String
 }
 
+enum CaptureSensitiveContent {
+    private static let patterns = [
+        #"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#,
+        #"\b(?:password|passwd|secret|token|api[\s_-]*key|access[\s_-]*token|client[\s_-]*secret|private[\s_-]*key|auth[\s_-]*token|bearer[\s_-]*token|refresh[\s_-]*token|session[\s_-]*token|credentials?|sk|pk)\s*[:=]\s*\S+"#,
+        #"\b(?:sk|pk)-[A-Za-z0-9][A-Za-z0-9_-]{19,}\b|\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}\b|\bglpat-[A-Za-z0-9_-]{20,}\b|\bxox[baprs]-[A-Za-z0-9-]{20,}\b|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{20,}\b|\bya29\.[A-Za-z0-9._-]{20,}\b|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b|\b(?:api|access|auth|secret|token|key|sk|pk)[_-][A-Za-z0-9_-]{10,}\b"#
+    ]
+
+    static func containsSensitive(_ value: String) -> Bool {
+        patterns.contains {
+            value.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+    }
+
+    static func maskSensitive(_ value: String) -> String {
+        patterns.reduce(value) { result, pattern in
+            result.replacingOccurrences(
+                of: pattern,
+                with: " ",
+                options: [.regularExpression, .caseInsensitive]
+            )
+        }
+    }
+}
+
 protocol CaptureMetadataGenerating: Sendable {
     func generate(text: String, sourceTitle: String) async throws -> CaptureMetadata
 }
@@ -294,7 +318,7 @@ struct LocalMetadataGenerator: CaptureMetadataGenerating {
     func generate(text: String, sourceTitle: String) async throws -> CaptureMetadata {
         try Task.checkCancellation()
         // Bound work for long scrolling captures without changing the original OCR index.
-        let sample = Self.maskSensitive(
+        let sample = CaptureSensitiveContent.maskSensitive(
             String(text.unicodeScalars.prefix(2_400)).trimmingCharacters(in: .whitespacesAndNewlines)
         )
         let language = NLLanguageRecognizer.dominantLanguage(for: sample)?.rawValue
@@ -367,13 +391,14 @@ struct LocalMetadataGenerator: CaptureMetadataGenerating {
         let category = clean(result.category)
         guard (1...80).contains(title.count), (1...240).contains(summary.count),
               captureCategories.contains(category),
-              !containsSensitive(title), !containsSensitive(summary) else { return nil }
+              !CaptureSensitiveContent.containsSensitive(title),
+              !CaptureSensitiveContent.containsSensitive(summary) else { return nil }
         var seen = Set<String>()
         var tags: [String] = []
         for value in result.tags {
             let tag = clean(value).trimmingCharacters(in: CharacterSet(charactersIn: "# "))
             guard (1...32).contains(tag.count), !tag.contains(","),
-                  !containsSensitive(tag),
+                  !CaptureSensitiveContent.containsSensitive(tag),
                   seen.insert(tag.lowercased()).inserted else { continue }
             tags.append(tag)
             if tags.count == 5 { break }
@@ -392,7 +417,7 @@ struct LocalMetadataGenerator: CaptureMetadataGenerating {
 
     private static func extract(_ text: String, sourceTitle: String, language: String?) -> CaptureMetadata {
         let lines = text.split(whereSeparator: \.isNewline).map { clean(String($0)) }.filter { !$0.isEmpty }
-        let safeSourceTitle = containsSensitive(sourceTitle) ? "Screenshot" : clean(sourceTitle)
+        let safeSourceTitle = CaptureSensitiveContent.containsSensitive(sourceTitle) ? "Screenshot" : clean(sourceTitle)
         let heading = lines.first(where: { $0.count >= 4 }) ?? lines.first ?? safeSourceTitle
         let body = lines.filter { $0 != heading }.joined(separator: " ")
         let summary = body.isEmpty ? (lines.first ?? "") : body
@@ -456,23 +481,6 @@ struct LocalMetadataGenerator: CaptureMetadataGenerating {
         return text.count >= 100 || rows.count >= 3 ? "Document" : "Other"
     }
 
-    private static func containsSensitive(_ value: String) -> Bool {
-        value.range(of: #"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-            || value.range(of: #"\b(?:password|passwd|secret|token|api[_-]?key|sk|pk)\s*[:=]\s*\S+"#, options: [.regularExpression, .caseInsensitive]) != nil
-    }
-
-    private static func maskSensitive(_ value: String) -> String {
-        let email = value.replacingOccurrences(
-            of: #"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#,
-            with: " ",
-            options: [.regularExpression, .caseInsensitive]
-        )
-        return email.replacingOccurrences(
-            of: #"\b(?:password|passwd|secret|token|api[_-]?key|sk|pk)\s*[:=]\s*\S+"#,
-            with: " ",
-            options: [.regularExpression, .caseInsensitive]
-        )
-    }
 }
 
 #if canImport(FoundationModels)

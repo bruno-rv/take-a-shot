@@ -1339,7 +1339,8 @@ struct LiveAppCaptureExporter: AppCaptureExporting {
         // OCR covers the original. Never put potentially obscured content in an
         // edited screenshot's file name, even if a suggestion is already cached.
         guard document.cropRect == nil, document.items.isEmpty,
-              let title = await suggestedTitle(id) else { return fallback }
+              let title = await suggestedTitle(id),
+              !CaptureSensitiveContent.containsSensitive(title) else { return fallback }
         let allowed = CharacterSet.alphanumerics.union(.init(charactersIn: "-_"))
         let words = title.components(separatedBy: allowed.inverted).filter { !$0.isEmpty }
         let stem = String(words.joined(separator: " ").unicodeScalars.prefix(48))

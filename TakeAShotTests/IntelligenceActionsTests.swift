@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import TakeAShot
 
@@ -104,5 +105,29 @@ final class IntelligenceActionsTests: XCTestCase {
         _ = await coordinator.run(text: "invoice", mode: .automatic)
         XCTAssertEqual(received?.text, "invoice")
         XCTAssertEqual(received?.limit, 100)
+    }
+
+    func testSearchGenerationRejectsStaleTokens() {
+        var generation = IntelligenceSearchGeneration()
+        let first = generation.next()
+        let second = generation.next()
+
+        XCTAssertFalse(generation.accepts(first))
+        XCTAssertTrue(generation.accepts(second))
+    }
+
+    func testReviewedPNGWritesRawPNGBytesToPasteboard() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        let data = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
+
+        try IntelligenceActions.writeReviewedPNG(data, to: pasteboard)
+
+        XCTAssertEqual(pasteboard.data(forType: .png), data)
+    }
+
+    func testReviewedPNGRejectsEmptyData() {
+        let pasteboard = NSPasteboard.withUniqueName()
+
+        XCTAssertThrowsError(try IntelligenceActions.writeReviewedPNG(Data(), to: pasteboard))
     }
 }

@@ -62,11 +62,13 @@ struct SmartAnnotationProposal: @unchecked Sendable, Identifiable {
 enum SmartAnnotationError: LocalizedError, Equatable {
     case emptyPrompt
     case captureMismatch
+    case staleCapture
 
     var errorDescription: String? {
         switch self {
         case .emptyPrompt: "Enter an annotation request first."
         case .captureMismatch: "The annotation request belongs to a different capture."
+        case .staleCapture: "The capture changed while Smart Annotation was open. Close and reopen Smart Annotation."
         }
     }
 }
@@ -637,7 +639,9 @@ private enum SmartVisualAnnotationParser {
         case .portugueseBrazil, .portuguesePortugal:
             let noun = matched == 1 ? "alvo" : "alvos"
             let verb = matched == 1 ? "encontrado" : "encontrados"
-            result = "\(matched) \(noun) \(verb). Pode editar a prévia antes de confirmar."
+            result = unresolved.isEmpty
+                ? "\(matched) \(noun) \(verb). Pode editar a prévia antes de confirmar."
+                : "\(matched) \(noun) \(verb); não encontrei: \(unresolved.joined(separator: ", ")). Reveja antes de confirmar."
         }
         return ocrUnavailable
             ? result + (language == .german
@@ -655,6 +659,7 @@ private enum SmartVisualAnnotationParser {
 
 struct SmartVisualAnnotationView: View {
     let capture: CapturedImage
+    let sourceDocument: AnnotationDocument
     @ObservedObject var editorModel: AnnotationEditorModel
     var service = SmartVisualAnnotationService()
 
@@ -669,11 +674,13 @@ struct SmartVisualAnnotationView: View {
 
     init(
         capture: CapturedImage,
+        sourceDocument: AnnotationDocument,
         editorModel: AnnotationEditorModel,
         service: SmartVisualAnnotationService = SmartVisualAnnotationService(),
         onClose: (() -> Void)? = nil
     ) {
         self.capture = capture
+        self.sourceDocument = sourceDocument
         self.editorModel = editorModel
         self.service = service
         self.onClose = onClose
@@ -714,6 +721,11 @@ struct SmartVisualAnnotationView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(proposal.summary)
                             .font(.callout)
+                        if let failureMessage {
+                            Label(failureMessage, systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
                         if !proposal.targets.isEmpty {
                             ForEach(proposal.targets) { target in
                                 Label(
@@ -752,9 +764,18 @@ struct SmartVisualAnnotationView: View {
     }
 
     private func generate() {
+        guard !isGenerating else { return }
         let prompt = prompt
-        let document = editorModel.document
-        let cropRect = document.cropRect
+        guard Self.isCurrent(
+            sourceDocument: sourceDocument,
+            currentCaptureID: editorModel.capture?.id,
+            currentDocument: editorModel.document
+        ) else {
+            failureMessage = SmartAnnotationError.staleCapture.localizedDescription
+            return
+        }
+        let document = sourceDocument
+        let cropRect = sourceDocument.cropRect
         isGenerating = true
         failureMessage = nil
         Task {
@@ -772,6 +793,15 @@ struct SmartVisualAnnotationView: View {
                     Self.map($0, crop: cropRect, toCropSpace: true)
                 }
                 await MainActor.run {
+                    guard Self.isCurrent(
+                        sourceDocument: sourceDocument,
+                        currentCaptureID: editorModel.capture?.id,
+                        currentDocument: editorModel.document
+                    ) else {
+                        failureMessage = SmartAnnotationError.staleCapture.localizedDescription
+                        isGenerating = false
+                        return
+                    }
                     proposal = next
                     proposalCropRect = cropRect
                     draftModel.load(
@@ -793,10 +823,16 @@ struct SmartVisualAnnotationView: View {
     }
 
     private func confirm(_ proposal: SmartAnnotationProposal) {
-        guard editorModel.document.captureID == proposal.captureID,
+        guard Self.isCurrent(
+                  sourceDocument: sourceDocument,
+                  currentCaptureID: editorModel.capture?.id,
+                  currentDocument: editorModel.document
+              ),
+              proposal.baseDocument == sourceDocument,
+              editorModel.document.captureID == proposal.captureID,
               editorModel.document.cropRect == proposalCropRect
         else {
-            failureMessage = "The capture changed while the suggestion was open. Generate it again."
+            failureMessage = SmartAnnotationError.staleCapture.localizedDescription
             return
         }
         let suggestedIDs = proposal.suggestedItemIDs
@@ -812,6 +848,14 @@ struct SmartVisualAnnotationView: View {
             return
         }
         close()
+    }
+
+    static func isCurrent(
+        sourceDocument: AnnotationDocument,
+        currentCaptureID: UUID?,
+        currentDocument: AnnotationDocument
+    ) -> Bool {
+        currentCaptureID == sourceDocument.captureID && currentDocument == sourceDocument
     }
 
     private func close() {

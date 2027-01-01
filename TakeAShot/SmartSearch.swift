@@ -361,11 +361,9 @@ struct SmartSearchEngine: Sendable {
         for document in filtered {
             let categories = nonEmpty([document.metadata.category])
             let tags = nonEmpty(document.metadata.tags + document.record.tags)
-            let subjects = nonEmpty(document.metadata.tags)
             let projects = nonEmpty([document.project])
             for value in categories { add(&groups, dimension: .category, value: value, id: document.record.id) }
             for value in tags { add(&groups, dimension: .tag, value: value, id: document.record.id) }
-            for value in subjects { add(&groups, dimension: .subject, value: value, id: document.record.id) }
             for value in projects { add(&groups, dimension: .project, value: value, id: document.record.id) }
         }
         return groups.values
@@ -427,6 +425,7 @@ struct SmartSearchEngine: Sendable {
             + document.metadata.tags.map { (.tag, $0) }
         var matches: [SmartSearchMatch] = []
         var literalScore = 0.0
+        var unembeddedPassageLiteralMatch = false
         for (field, value) in fields where !value.isEmpty {
             let folded = fold(value)
             if folded.contains(foldedQuery) {
@@ -440,6 +439,7 @@ struct SmartSearchEngine: Sendable {
         }
         for passage in document.passages where fold(passage.text).contains(foldedQuery) {
             literalScore = max(literalScore, 0.92)
+            if passage.embedding == nil { unembeddedPassageLiteralMatch = true }
             matches.append(SmartSearchMatch(field: .text, passageOrdinal: passage.ordinal, snippet: passage.text))
         }
 
@@ -454,7 +454,9 @@ struct SmartSearchEngine: Sendable {
         case .literalOnly:
             guard literalScore > 0 else { return nil }
         case .semanticOnly:
-            guard semanticScore >= semanticThreshold || (queryVector == nil && literalScore > 0) else { return nil }
+            guard semanticScore >= semanticThreshold
+                || (queryVector == nil && literalScore > 0)
+                || unembeddedPassageLiteralMatch else { return nil }
         case .automatic:
             guard literalScore > 0 || semanticScore >= semanticThreshold else { return nil }
         }

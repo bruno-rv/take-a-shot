@@ -190,6 +190,22 @@ final class CaptureAssistantTests: XCTestCase {
         XCTAssertEqual(answer.lineReferences, [1])
     }
 
+    func testAnswerValidationPreservesTabsAndLineBreaksAndNormalizesCRLF() async throws {
+        let reasoner = LocalCaptureAssistantReasoner { _, _ in
+            CaptureAssistantAnswer(
+                text: "First\r\nSecond\tcolumn\u{0000}",
+                lineReferences: [1], source: .appleIntelligence, notice: nil
+            )
+        }
+        let lines = [CaptureAssistantTextLine(
+            number: 1, text: "Visible value", bounds: .zero, confidence: 1
+        )]
+
+        let answer = try await reasoner.answer(question: "What is visible?", lines: lines)
+
+        XCTAssertEqual(answer.text, "First\nSecond\tcolumn")
+    }
+
     func testRepairCannotChangeValidatedReferencesOrAddDraftInstructions() async throws {
         let probe = AssistantRepairProbe()
         let reasoner = LocalCaptureAssistantReasoner(
@@ -534,6 +550,21 @@ final class CaptureAssistantTests: XCTestCase {
         XCTAssertEqual(controller.state.copyPreview, "")
         XCTAssertEqual(controller.state.question, "")
         XCTAssertEqual(closeCount, 1)
+    }
+
+    @MainActor
+    func testRecoverableFailureKeepsContextForInlineRetry() throws {
+        let state = CaptureAssistantWindowState()
+        let image = try TestImage.solid(width: 4, height: 4, color: .gray)
+        let context = CaptureAssistantContext(
+            image: image, captureID: UUID(), title: "Screenshot", lines: [], ocrError: nil
+        )
+        state.loaded(context)
+        state.setFailure(StubError.encoding)
+
+        XCTAssertNotNil(state.context)
+        XCTAssertTrue(state.hasReviewableContent)
+        XCTAssertNotNil(state.failure)
     }
 
     private func makeCapture() throws -> CapturedImage {

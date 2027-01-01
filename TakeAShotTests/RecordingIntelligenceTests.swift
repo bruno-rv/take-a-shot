@@ -156,6 +156,60 @@ final class RecordingIntelligenceTests: XCTestCase {
         withExtendedLifetime(cancellable) {}
     }
 
+    @MainActor
+    func testWindowFactoryStartsAnalysisOnce() async {
+        let service = FactoryStartRecordingIntelligenceService()
+        let windowController = makeRecordingIntelligenceWindow(
+            request: RecordingIntelligenceRequest(
+                recordingID: UUID(),
+                url: URL(fileURLWithPath: "/tmp/fixture.mp4"),
+                title: "Fixture"
+            ),
+            service: service
+        )
+        defer { windowController.close() }
+
+        let deadline = Date().addingTimeInterval(1)
+        while await service.startCount() == 0, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let startCount = await service.startCount()
+        XCTAssertEqual(startCount, 1)
+    }
+
+    @MainActor
+    func testLateProgressCannotReopenCompletedAnalysis() async {
+        let expected = RecordingIntelligenceResult(
+            sourceFingerprint: "fixture",
+            localeIdentifier: "en-US",
+            generatedAt: .now,
+            transcript: [],
+            summary: "Ready"
+        )
+        let service = LateProgressRecordingIntelligenceService(result: expected)
+        let controller = RecordingIntelligenceController(
+            request: RecordingIntelligenceRequest(
+                recordingID: UUID(),
+                url: URL(fileURLWithPath: "/tmp/fixture.mp4"),
+                title: "Fixture"
+            ),
+            service: service
+        )
+        let completed = expectation(description: "analysis completed")
+        let cancellable = controller.$state.sink { state in
+            if state == .completed { completed.fulfill() }
+        }
+
+        controller.start()
+        await fulfillment(of: [completed], timeout: 1)
+        await service.emitLateProgress()
+        await Task.yield()
+        await Task.yield()
+
+        XCTAssertEqual(controller.state, .completed)
+        withExtendedLifetime(cancellable) {}
+    }
+
     func testServiceRejectsNonMP4WithoutOpeningIt() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("take-a-shot-recording-intelligence-\(UUID().uuidString)")
@@ -311,4 +365,46 @@ private actor SummaryGenerationProbe {
     }
 
     func drafts() -> [String?] { recordedDrafts }
+}
+
+private actor FactoryStartRecordingIntelligenceService: RecordingIntelligenceServicing {
+    private var count = 0
+
+    func analyze(
+        request: RecordingIntelligenceRequest,
+        progress: @escaping @Sendable (RecordingIntelligenceProgress) -> Void
+    ) async throws -> RecordingIntelligenceResult {
+        count += 1
+        return RecordingIntelligenceResult(
+            sourceFingerprint: "fixture",
+            localeIdentifier: request.locale.identifier,
+            generatedAt: .now,
+            transcript: [],
+            summary: "Ready"
+        )
+    }
+
+    func startCount() -> Int { count }
+}
+
+private actor LateProgressRecordingIntelligenceService: RecordingIntelligenceServicing {
+    private let result: RecordingIntelligenceResult
+    private var progressCallback: (@Sendable (RecordingIntelligenceProgress) -> Void)?
+
+    init(result: RecordingIntelligenceResult) {
+        self.result = result
+    }
+
+    func analyze(
+        request: RecordingIntelligenceRequest,
+        progress: @escaping @Sendable (RecordingIntelligenceProgress) -> Void
+    ) async throws -> RecordingIntelligenceResult {
+        progressCallback = progress
+        progress(.init(phase: .transcribing, fraction: nil))
+        return result
+    }
+
+    func emitLateProgress() {
+        progressCallback?(.init(phase: .extractingAudio, fraction: 0.25))
+    }
 }
