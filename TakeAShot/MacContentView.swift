@@ -612,9 +612,17 @@ struct MacRecordingBar: View {
 
 struct MacInspector: View {
     @EnvironmentObject private var appState: AppState
+    @AppStorage(AILanguage.preferenceKey) private var aiLanguageRawValue = AILanguage.english.rawValue
 
     let selectedTool: AnnotationTool
     @ObservedObject var editorModel: AnnotationEditorModel
+
+    private var aiLanguageBinding: Binding<AILanguage> {
+        Binding(
+            get: { AILanguage(rawValue: aiLanguageRawValue) ?? .english },
+            set: { aiLanguageRawValue = $0.rawValue }
+        )
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -761,6 +769,18 @@ struct MacInspector: View {
                 .menuStyle(.borderlessButton)
                 .disabled(appState.intelligenceActions.busyFeature != nil)
                 .accessibilityLabel("Apple Intelligence tools")
+
+                LabeledContent("AI Language") {
+                    Picker("AI Language", selection: aiLanguageBinding) {
+                        ForEach(AILanguage.allCases, id: \.rawValue) { language in
+                            Text(language.displayName).tag(language)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .accessibilityLabel("AI Language")
+                    .accessibilityValue(aiLanguageBinding.wrappedValue.displayName)
+                }
             }
 
             inspectorPanel {

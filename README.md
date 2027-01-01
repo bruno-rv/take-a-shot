@@ -133,6 +133,19 @@ The nine local analysis actions are available from the editor's **Apple
 Intelligence** menu, the Smart Search button in the Library, and the export menu
 for MP4 records. No global shortcuts are assigned or documented.
 
+### AI Language
+
+In the editor's **Apple Intelligence** panel, choose **AI Language**. The
+choices are **English** as the default, **German**, **Spanish**, **French**,
+**Portuguese (Brazil)**, **Portuguese (Portugal)**, and **Automatic**.
+Automatic follows the language of the current content.
+
+The choice controls new responses, generated titles, annotation commands and
+summaries, Smart Compare explanations, the Copy for AI template, and recording
+summaries. It does not translate source OCR, transcripts, or fallback extracts.
+It leaves the system and app language unchanged. Existing metadata is refreshed
+only when you choose **Analyze Again**.
+
 | Feature | Current behavior | Important limits and controls |
 | --- | --- | --- |
 | **Smart Search** | Searches title, kind, OCR, recognized passages, category, summary, tags, and project. It supports literal, semantic, and automatic modes, plus exact time phrases such as `today`, `yesterday`, `last 7 days`, and their Portuguese equivalents. | Semantic mode uses local Natural Language sentence embeddings when available and falls back to literal matching. Passage vectors are stored with their model, revision, and source-text digest. |

@@ -140,6 +140,26 @@ final class CaptureAssistantTests: XCTestCase {
         XCTAssertEqual(answer.lineReferences, [2])
     }
 
+    func testFallbackReadsCurrentLanguageForEachRequestWithoutRestart() async throws {
+        let lines = [CaptureAssistantTextLine(
+            number: 1, text: "Total 42 EUR", bounds: .zero, confidence: 1
+        )]
+        let probe = LanguageProbe(.german)
+        let reasoner = LocalCaptureAssistantReasoner(
+            model: { _, _ in nil },
+            languageProvider: { probe.value }
+        )
+
+        let german = try await reasoner.answer(question: "total", lines: lines)
+        probe.value = .spanish
+        let spanish = try await reasoner.answer(question: "total", lines: lines)
+
+        XCTAssertTrue(german.text.contains("Apple Intelligence ist nicht verfügbar"))
+        XCTAssertTrue(spanish.text.contains("Apple Intelligence no está disponible"))
+        XCTAssertTrue(german.text.contains("L1: Total 42 EUR"))
+        XCTAssertTrue(spanish.text.contains("L1: Total 42 EUR"))
+    }
+
     func testModelAnswerWithoutAValidReferenceFallsBackToCitedLocalLines() async throws {
         let lines = [CaptureAssistantTextLine(
             number: 1, text: "Visible value", bounds: .zero, confidence: 1
@@ -253,6 +273,20 @@ final class CaptureAssistantTests: XCTestCase {
         XCTAssertFalse(text.contains("## Detected code and commands"))
         XCTAssertTrue(text.contains("L1: Meeting notes"))
         XCTAssertTrue(text.contains("L2: Everything is ready"))
+    }
+
+    func testCopyForAILocalizesTemplateWithoutTranslatingOCREvidence() throws {
+        let image = try TestImage.solid(width: 4, height: 4, color: .white)
+
+        let text = CaptureAssistantCopyPayload(context: makeContext(
+            image: image,
+            lines: ["Error: Total 42 EUR"]
+        ), language: .french).text
+
+        XCTAssertTrue(text.contains("# Transmission de capture"))
+        XCTAssertTrue(text.contains("## Objectif"))
+        XCTAssertTrue(text.contains("L1: Error: Total 42 EUR"))
+        XCTAssertFalse(text.contains("Erreur: Total 42 EUR"))
     }
 
     func testCopyForAIUsesTheReviewedEditablePreviewExactly() throws {
@@ -456,6 +490,20 @@ private final class QuestionProbe: @unchecked Sendable {
 
     var value: String? {
         lock.withLock { stored }
+    }
+}
+
+private final class LanguageProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: AILanguage
+
+    init(_ language: AILanguage) {
+        stored = language
+    }
+
+    var value: AILanguage {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }
 

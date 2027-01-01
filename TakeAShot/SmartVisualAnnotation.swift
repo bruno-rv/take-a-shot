@@ -87,14 +87,13 @@ struct DefaultSmartVisualAnnotationPlanner: SmartVisualAnnotationPlanning {
     ) async -> [SmartAnnotationCommand]? {
 #if canImport(FoundationModels)
         if #available(macOS 26.0, *), SystemLanguageModel.default.isAvailable {
-            let languageInstruction = language.isPortuguese ? "Responda em português." : "Respond in English."
             let recognizedText = ocrLines.map(\.text).joined(separator: " | ")
             let instructions = """
             Convert annotation requests into one command per line. Return only lines in the form
             highlight|target or arrow|target. Use the exact target wording from OCR where possible.
             Never invent a target and never include markdown.
             """
-            let request = "\(languageInstruction) OCR: \(recognizedText.isEmpty ? "none" : recognizedText). Request: \(prompt)"
+            let request = "\(language.instruction) OCR: \(recognizedText.isEmpty ? "none" : recognizedText). Request: \(prompt)"
             do {
                 let session = LanguageModelSession(instructions: instructions)
                 let response = try await session.respond(to: request)
@@ -137,7 +136,8 @@ struct SmartVisualAnnotationService: Sendable {
     func suggest(
         prompt: String,
         for capture: CapturedImage,
-        existingDocument: AnnotationDocument? = nil
+        existingDocument: AnnotationDocument? = nil,
+        preferredLanguage: AILanguage = .current
     ) async throws -> SmartAnnotationProposal {
         let document = existingDocument ?? AnnotationDocument(captureID: capture.id)
         let source = Self.analysisSource(for: capture.image, cropRect: document.cropRect)
@@ -146,7 +146,8 @@ struct SmartVisualAnnotationService: Sendable {
             captureID: capture.id,
             image: source.image,
             analysisRectInCapture: source.rect,
-            existingDocument: document
+            existingDocument: document,
+            preferredLanguage: preferredLanguage
         )
     }
 
@@ -155,7 +156,8 @@ struct SmartVisualAnnotationService: Sendable {
         captureID: UUID,
         image: CGImage,
         analysisRectInCapture: NormalizedRect? = nil,
-        existingDocument: AnnotationDocument? = nil
+        existingDocument: AnnotationDocument? = nil,
+        preferredLanguage: AILanguage = .current
     ) async throws -> SmartAnnotationProposal {
         // The image is consumed exactly as supplied. If it is already a final cropped render,
         // analysisRectInCapture maps its bounds back to the original image; this overload never
@@ -165,7 +167,9 @@ struct SmartVisualAnnotationService: Sendable {
         let baseDocument = existingDocument ?? AnnotationDocument(captureID: captureID)
         guard baseDocument.captureID == captureID else { throw SmartAnnotationError.captureMismatch }
 
-        let language = SmartVisualLanguage.detect(in: trimmedPrompt)
+        let outputLanguage = preferredLanguage == .automatic
+            ? preferredLanguage.resolved(for: trimmedPrompt)
+            : preferredLanguage
         let lines: [SmartVisualOCRLine]
         var ocrUnavailable = false
         do {
@@ -181,7 +185,7 @@ struct SmartVisualAnnotationService: Sendable {
         }
         let modelCommands = await planner.plan(
             prompt: trimmedPrompt,
-            language: language,
+            language: outputLanguage,
             ocrLines: lines
         )
         let parsedCommands = SmartVisualAnnotationParser.commands(
@@ -202,14 +206,14 @@ struct SmartVisualAnnotationService: Sendable {
         let summary = SmartVisualAnnotationParser.summary(
             targets: targets,
             unresolved: unresolved,
-            language: language,
+            language: outputLanguage,
             ocrUnavailable: ocrUnavailable
         )
         return SmartAnnotationProposal(
             id: UUID(),
             captureID: captureID,
             prompt: trimmedPrompt,
-            language: language,
+            language: outputLanguage,
             engine: engine,
             summary: summary,
             unresolvedTargets: unresolved,
@@ -294,21 +298,31 @@ struct SmartVisualAnnotationService: Sendable {
 
 private enum SmartVisualAnnotationParser {
     private static let highlightWords = Set([
-        "highlight", "highlights", "destaque", "destacar", "realce", "marque", "marca"
+        "highlight", "highlights", "destaque", "destacar", "realce", "marque", "marca",
+        "markiere", "markieren", "hervorheben", "resalta", "resaltar", "destaca",
+        "surligne", "surligner"
     ])
     private static let arrowWords = Set([
-        "arrow", "seta", "point", "pointing", "aponte", "apontando", "apontar"
+        "arrow", "seta", "point", "pointing", "aponte", "apontando", "apontar",
+        "pfeil", "zeige", "zeigen", "setze", "flecha", "apunta", "senala",
+        "fleche", "pointe", "pointer", "mets"
     ])
     private static let removableWords = Set([
         "highlight", "highlights", "destaque", "destacar", "realce", "marque", "marca",
         "arrow", "seta", "point", "pointing", "aponte", "apontando", "apontar",
         "put", "place", "add", "coloque", "ponha", "adicionar", "the", "a", "an", "o",
         "os", "as", "um", "uma", "at", "to", "para", "on", "no", "na", "in", "em",
-        "with", "com", "toward", "towards", "de", "do", "da"
+        "with", "com", "toward", "towards", "de", "do", "da",
+        "markiere", "markieren", "hervorheben", "pfeil", "zeige", "zeigen", "setze",
+        "den", "die", "das", "der", "ein", "eine", "einen", "und", "auf", "zum", "zur",
+        "resalta", "resaltar", "destaca", "destacar", "flecha", "apunta", "senala", "pon",
+        "el", "la", "los", "las", "un", "una", "y", "hacia", "al",
+        "surligne", "surligner", "fleche", "pointe", "pointer", "mets", "le", "les", "et",
+        "vers", "l"
     ])
     private static let genericTargetWords = Set([
-        "button", "botao", "btn", "element", "elemento", "area", "area", "field", "campo",
-        "text", "texto"
+        "button", "botao", "btn", "element", "elemento", "area", "field", "campo",
+        "text", "texto", "schaltflache", "schaltflaeche", "boton", "bouton"
     ])
 
     struct Resolved {
@@ -335,7 +349,7 @@ private enum SmartVisualAnnotationParser {
         var current: [String] = []
         for token in prompt.split(whereSeparator: { $0.isWhitespace }) {
             let word = token.trimmingCharacters(in: .punctuationCharacters).lowercased()
-            if word == "and" || word == "e" {
+            if ["and", "e", "und", "y", "et"].contains(word) {
                 if !current.isEmpty {
                     segments.append(current.joined(separator: " "))
                     current.removeAll(keepingCapacity: true)
@@ -441,10 +455,12 @@ private enum SmartVisualAnnotationParser {
 
     private static func synonyms(for token: String) -> [String] {
         switch token {
-        case "login", "signin", "sign", "entrar", "iniciar", "sessao":
-            return ["login", "signin", "sign", "entrar", "iniciar", "sessao"]
-        case "error", "erro", "falha", "failed", "invalid", "problem", "problema":
-            return ["error", "erro", "falha", "failed", "invalid", "problem", "problema"]
+        case "login", "signin", "sign", "entrar", "iniciar", "sessao", "anmelden", "anmeldung",
+             "inicio", "sesion", "connexion", "connection":
+            return ["login", "signin", "sign", "entrar", "iniciar", "sessao", "anmelden", "anmeldung",
+                    "inicio", "sesion", "connexion", "connection"]
+        case "error", "erro", "falha", "failed", "invalid", "problem", "problema", "fehler", "erreur":
+            return ["error", "erro", "falha", "failed", "invalid", "problem", "problema", "fehler", "erreur"]
         default:
             return [token]
         }
@@ -509,10 +525,36 @@ private enum SmartVisualAnnotationParser {
                 : "\(matched) alvo(s) encontrado(s); não encontrei: \(unresolved.joined(separator: ", ")). Reveja antes de confirmar."
             return ocrUnavailable ? result + " O OCR não ficou disponível; confirme apenas após rever." : result
         }
-        let result = unresolved.isEmpty
-            ? "\(matched) target(s) found. Edit the preview before confirming."
-            : "\(matched) target(s) found; not found: \(unresolved.joined(separator: ", ")). Review before confirming."
-        return ocrUnavailable ? result + " OCR was unavailable; confirm only after reviewing." : result
+        let result: String
+        switch language {
+        case .german:
+            result = unresolved.isEmpty
+                ? "\(matched) Ziel(e) gefunden. Sie können die Vorschau vor der Bestätigung bearbeiten."
+                : "\(matched) Ziel(e) gefunden; nicht gefunden: \(unresolved.joined(separator: ", ")). Prüfen Sie die Vorschau vor der Bestätigung."
+        case .spanish:
+            result = unresolved.isEmpty
+                ? "Se encontraron \(matched) objetivo(s). Edita la vista previa antes de confirmar."
+                : "Se encontraron \(matched) objetivo(s); no se encontró: \(unresolved.joined(separator: ", ")). Revisa la vista previa antes de confirmar."
+        case .french:
+            result = unresolved.isEmpty
+                ? "\(matched) cible(s) trouvée(s). Modifiez l’aperçu avant de confirmer."
+                : "\(matched) cible(s) trouvée(s) ; introuvable(s) : \(unresolved.joined(separator: ", ")). Vérifiez l’aperçu avant de confirmer."
+        case .english, .automatic:
+            result = unresolved.isEmpty
+                ? "\(matched) target(s) found. Edit the preview before confirming."
+                : "\(matched) target(s) found; not found: \(unresolved.joined(separator: ", ")). Review before confirming."
+        case .portugueseBrazil, .portuguesePortugal:
+            result = "\(matched) alvo(s) encontrado(s). Pode editar a prévia antes de confirmar."
+        }
+        return ocrUnavailable
+            ? result + (language == .german
+                ? " OCR war nicht verfügbar; prüfen Sie die Vorschau."
+                : language == .spanish
+                    ? " El OCR no estuvo disponible; revisa la vista previa."
+                    : language == .french
+                        ? " OCR indisponible ; vérifiez l’aperçu."
+                        : " OCR was unavailable; confirm only after reviewing.")
+            : result
     }
 }
 

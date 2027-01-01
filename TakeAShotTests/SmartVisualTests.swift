@@ -131,15 +131,106 @@ final class SmartVisualTests: XCTestCase {
         let proposal = try await service.suggest(
             prompt: "destaque o botão de login e coloque uma seta apontando para o erro",
             captureID: captureID,
-            image: try image(width: 80, height: 50, fill: .white)
+            image: try image(width: 80, height: 50, fill: .white),
+            preferredLanguage: .portuguesePortugal
         )
 
-        XCTAssertEqual(proposal.language, .portuguese)
+        XCTAssertEqual(proposal.language, .portuguesePortugal)
         XCTAssertEqual(proposal.items.count, 2)
         XCTAssertTrue(proposal.items.contains { if case .highlight = $0 { return true }; return false })
         XCTAssertTrue(proposal.items.contains { if case .arrow = $0 { return true }; return false })
         XCTAssertTrue(proposal.unresolvedTargets.isEmpty)
         XCTAssertEqual(proposal.document.captureID, captureID)
+    }
+
+    func testGermanSpanishAndFrenchCommandsCreateTwoAnnotations() async throws {
+        let prompts: [(String, AILanguage)] = [
+            ("Markiere die Login-Schaltfläche und setze einen Pfeil zum Fehler", .german),
+            ("Resalta el botón de inicio de sesión y pon una flecha hacia el error", .spanish),
+            ("Surligne le bouton de connexion et mets une flèche vers l'erreur", .french)
+        ]
+        let ocr = FixedSmartVisualOCR { _ in
+            [
+                SmartVisualOCRLine(
+                    text: "Login",
+                    bounds: NormalizedRect(x: 0.2, y: 0.25, width: 0.18, height: 0.08)
+                ),
+                SmartVisualOCRLine(
+                    text: "Error",
+                    bounds: NormalizedRect(x: 0.42, y: 0.62, width: 0.36, height: 0.08)
+                )
+            ]
+        }
+        let service = SmartVisualAnnotationService(ocr: ocr, planner: NoSmartVisualPlan())
+
+        for (prompt, language) in prompts {
+            let proposal = try await service.suggest(
+                prompt: prompt,
+                captureID: UUID(),
+                image: try image(width: 80, height: 50, fill: .white),
+                preferredLanguage: language
+            )
+            XCTAssertEqual(proposal.items.count, 2, prompt)
+            XCTAssertEqual(proposal.language, language, prompt)
+            XCTAssertTrue(proposal.unresolvedTargets.isEmpty, prompt)
+        }
+    }
+
+    func testAILanguageSelectionUsesAutomaticSourceLanguageAndEnglishDefault() async throws {
+        let service = SmartVisualAnnotationService(
+            ocr: FixedSmartVisualOCR { _ in [] },
+            planner: NoSmartVisualPlan()
+        )
+        let image = try image(width: 80, height: 50, fill: .white)
+        let automaticSpanish = try await service.suggest(
+            prompt: "resalta el botón",
+            captureID: UUID(),
+            image: image,
+            preferredLanguage: .automatic
+        )
+        let explicitEnglish = try await service.suggest(
+            prompt: "resalta el botón",
+            captureID: UUID(),
+            image: image,
+            preferredLanguage: .english
+        )
+        XCTAssertEqual(automaticSpanish.language, .spanish)
+        XCTAssertEqual(explicitEnglish.language, .english)
+        let germanOverride = try await service.suggest(
+            prompt: "surligne le bouton",
+            captureID: UUID(),
+            image: image,
+            preferredLanguage: .german
+        )
+        let englishOverride = try await service.suggest(
+            prompt: "destaque o botão",
+            captureID: UUID(),
+            image: image,
+            preferredLanguage: .english
+        )
+        XCTAssertEqual(germanOverride.language, .german)
+        XCTAssertEqual(englishOverride.language, .english)
+        XCTAssertEqual(AILanguage.automatic.resolved(for: "surligne le bouton"), .french)
+    }
+
+    func testLocalizedDeterministicComparisonFallbacks() {
+        let expectedPrefixes: [(AILanguage, String)] = [
+            (.german, "Geänderte Bereiche: 1"),
+            (.spanish, "Regiones modificadas: 1"),
+            (.french, "Zones modifiées : 1"),
+            (.portuguesePortugal, "Regiões alteradas: 1"),
+            (.english, "Changed regions: 1")
+        ]
+        for (language, prefix) in expectedPrefixes {
+            let result = DefaultSmartVisualExplainer.fallback(
+                pixelRegionCount: 1,
+                mismatchRatio: 0.1,
+                textDifferences: [],
+                language: language
+            )
+            XCTAssertTrue(result.text.hasPrefix(prefix), "\(language): \(result.text)")
+            XCTAssertEqual(result.language, language)
+        }
     }
 
     func testEnglishRequestReportsUnresolvedTargetWithoutFabricatingAnnotation() async throws {

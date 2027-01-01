@@ -50,6 +50,17 @@ final class RecordingIntelligenceTests: XCTestCase {
         XCTAssertEqual(matches.first?.snippet, first.text)
     }
 
+#if canImport(FoundationModels)
+    func testSummaryInstructionUsesConfiguredAIOutputLanguage() {
+        let german = LocalRecordingSummaryGenerator.foundationInstructions(for: .german)
+        let english = LocalRecordingSummaryGenerator.foundationInstructions(for: .english)
+
+        XCTAssertTrue(german.contains(AILanguage.german.instruction))
+        XCTAssertTrue(english.contains(AILanguage.english.instruction))
+        XCTAssertNotEqual(german, english)
+    }
+#endif
+
     @MainActor
     func testControllerPublishesResultAndSeeksFromSearchMatch() async {
         let segment = RecordingTranscriptSegment(

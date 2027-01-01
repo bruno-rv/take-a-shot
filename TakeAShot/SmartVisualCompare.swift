@@ -22,19 +22,18 @@ struct SmartVisualCapture: @unchecked Sendable {
     }
 }
 
-enum SmartVisualLanguage: String, Codable, CaseIterable, Sendable {
-    case english
-    case portuguese
+typealias SmartVisualLanguage = AILanguage
 
-    var isPortuguese: Bool { self == .portuguese }
-
-    static func detect(in text: String) -> Self {
-        let value = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-        let tokens = Set(value.split(whereSeparator: { !$0.isLetter }).map(String.init))
-        let portugueseWords = Set(["destaque", "botao", "seta", "erro", "coloque", "aponte", "apontando", "realce", "destacar"])
-        let score = tokens.intersection(portugueseWords).count
-        return score > 0 ? .portuguese : .english
+extension AILanguage {
+    var isPortuguese: Bool {
+        switch self {
+        case .portugueseBrazil, .portuguesePortugal:
+            true
+        default:
+            false
+        }
     }
+
 }
 
 enum SmartVisualEngine: String, Codable, Sendable {
@@ -126,7 +125,7 @@ struct SmartTextDifference: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-struct SmartVisualExplanation: Codable, Equatable, Sendable {
+struct SmartVisualExplanation: Equatable, Sendable {
     let text: String
     let engine: SmartVisualEngine
     let language: SmartVisualLanguage
@@ -178,7 +177,8 @@ struct SmartVisualCompareService: Sendable {
     func compare(
         left: SmartVisualCapture,
         right: SmartVisualCapture,
-        language: SmartVisualLanguage = .english
+        language: SmartVisualLanguage? = nil,
+        preferredLanguage: AILanguage = .current
     ) async throws -> SmartVisualComparison {
         guard left.image.width > 0, left.image.height > 0,
               right.image.width > 0, right.image.height > 0
@@ -193,11 +193,16 @@ struct SmartVisualCompareService: Sendable {
         let rightOCR = rightOCRResult ?? []
         let ocrUnavailable = leftOCRResult == nil || rightOCRResult == nil
         let textDifferences = Self.textDifferences(left: leftOCR, right: rightOCR)
+        let sourceText = (leftOCR + rightOCR).map(\.text).joined(separator: " ")
+        let requestedLanguage = language ?? preferredLanguage
+        let outputLanguage = requestedLanguage == .automatic
+            ? requestedLanguage.resolved(for: sourceText)
+            : requestedLanguage
         let explanation = await explainer.explain(
             pixelRegionCount: pixelResult.regions.count,
             mismatchRatio: pixelResult.ratio,
             textDifferences: textDifferences,
-            language: language
+            language: outputLanguage
         )
         let highlighted = try Self.highlightedImage(
             right.image,
@@ -205,9 +210,7 @@ struct SmartVisualCompareService: Sendable {
         )
         let finalExplanation = ocrUnavailable
             ? SmartVisualExplanation(
-                text: explanation.text + (language.isPortuguese
-                    ? " O OCR não ficou disponível; a comparação visual continua válida."
-                    : " OCR was unavailable; the visual comparison remains available."),
+                text: explanation.text + Self.ocrUnavailableNotice(for: outputLanguage),
                 engine: explanation.engine,
                 language: explanation.language
             )
@@ -224,6 +227,21 @@ struct SmartVisualCompareService: Sendable {
             explanation: finalExplanation,
             ocrUnavailable: ocrUnavailable
         )
+    }
+
+    private static func ocrUnavailableNotice(for language: SmartVisualLanguage) -> String {
+        switch language {
+        case .german:
+            " OCR war nicht verfügbar; der visuelle Vergleich bleibt verfügbar."
+        case .spanish:
+            " El OCR no estuvo disponible; la comparación visual sigue disponible."
+        case .french:
+            " OCR indisponible ; la comparaison visuelle reste disponible."
+        case .portugueseBrazil, .portuguesePortugal:
+            " O OCR não ficou disponível; a comparação visual continua válida."
+        case .english, .automatic:
+            " OCR was unavailable; the visual comparison remains available."
+        }
     }
 
     private struct PixelResult {
@@ -531,12 +549,11 @@ struct DefaultSmartVisualExplainer: SmartVisualExplaining {
         textDifferences: [SmartTextDifference],
         language: SmartVisualLanguage
     ) -> String {
-        let languageInstruction = language.isPortuguese ? "Responda em português." : "Respond in English."
         let lines = textDifferences.map(\.summary).joined(separator: " | ")
-        return "\(languageInstruction) Visual regions: \(pixelRegionCount). Pixel mismatch: \(String(format: "%.2f", mismatchRatio)). OCR differences: \(lines.isEmpty ? "none" : lines). Explain in two concise sentences."
+        return "\(language.instruction) Visual regions: \(pixelRegionCount). Pixel mismatch: \(String(format: "%.2f", mismatchRatio)). OCR differences: \(lines.isEmpty ? "none" : lines). Explain in two concise sentences."
     }
 
-    private static func fallback(
+    static func fallback(
         pixelRegionCount: Int,
         mismatchRatio: Double,
         textDifferences: [SmartTextDifference],
@@ -545,16 +562,33 @@ struct DefaultSmartVisualExplainer: SmartVisualExplaining {
         let added = textDifferences.filter { $0.kind == .added }.count
         let removed = textDifferences.filter { $0.kind == .removed }.count
         let changed = textDifferences.filter { $0.kind == .changed }.count
-        if language.isPortuguese {
+        switch language {
+        case .german:
+            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+                ? "Keine visuellen oder textlichen Unterschiede erkannt."
+                : "Geänderte Bereiche: \(pixelRegionCount) · Pixelabweichung \(String(format: "%.1f", mismatchRatio * 100)) % · OCR: \(added) neu, \(removed) entfernt, \(changed) geändert."
+            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
+        case .spanish:
+            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+                ? "No se detectaron diferencias visuales ni de texto."
+                : "Regiones modificadas: \(pixelRegionCount) · Diferencia de píxeles \(String(format: "%.1f", mismatchRatio * 100)) % · OCR: \(added) nuevas, \(removed) eliminadas, \(changed) modificadas."
+            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
+        case .french:
+            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+                ? "Aucune différence visuelle ou textuelle détectée."
+                : "Zones modifiées : \(pixelRegionCount) · Écart de pixels \(String(format: "%.1f", mismatchRatio * 100)) % · OCR : \(added) ajoutés, \(removed) supprimés, \(changed) modifiés."
+            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
+        case .portugueseBrazil, .portuguesePortugal:
             let text = pixelRegionCount == 0 && textDifferences.isEmpty
                 ? "Não foram detetadas diferenças visuais ou textuais."
-                : "Foram detetadas \(pixelRegionCount) região(ões) visuais (diferença de pixels \(String(format: "%.1f", mismatchRatio * 100))%) e \(added) texto(s) novo(s), \(removed) removido(s) e \(changed) alterado(s)."
+                : "Regiões alteradas: \(pixelRegionCount) · Diferença de pixels \(String(format: "%.1f", mismatchRatio * 100))% · OCR: \(added) novas, \(removed) removidas, \(changed) alteradas."
+            return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
+        case .english, .automatic:
+            let text = pixelRegionCount == 0 && textDifferences.isEmpty
+                ? "No visual or textual differences were detected."
+                : "Changed regions: \(pixelRegionCount) · Pixel mismatch \(String(format: "%.1f", mismatchRatio * 100))% · OCR: \(added) added, \(removed) removed, \(changed) changed."
             return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
         }
-        let text = pixelRegionCount == 0 && textDifferences.isEmpty
-            ? "No visual or textual differences were detected."
-            : "Detected \(pixelRegionCount) visual region(s) (pixel mismatch \(String(format: "%.1f", mismatchRatio * 100))%) plus \(added) added, \(removed) removed, and \(changed) changed OCR item(s)."
-        return SmartVisualExplanation(text: text, engine: .visionOnly, language: language)
     }
 }
 
@@ -562,7 +596,8 @@ struct SmartVisualCompareView: View {
     let left: SmartVisualCapture
     let right: SmartVisualCapture
     var service = SmartVisualCompareService()
-    var language: SmartVisualLanguage = .english
+    var language: SmartVisualLanguage?
+    var preferredLanguage: AILanguage
 
     @State private var comparison: SmartVisualComparison?
     @State private var failureMessage: String?
@@ -571,12 +606,14 @@ struct SmartVisualCompareView: View {
         left: SmartVisualCapture,
         right: SmartVisualCapture,
         service: SmartVisualCompareService = SmartVisualCompareService(),
-        language: SmartVisualLanguage = .english
+        language: SmartVisualLanguage? = nil,
+        preferredLanguage: AILanguage = .current
     ) {
         self.left = left
         self.right = right
         self.service = service
         self.language = language
+        self.preferredLanguage = preferredLanguage
     }
 
     var body: some View {
@@ -623,7 +660,12 @@ struct SmartVisualCompareView: View {
         .frame(minWidth: 760, minHeight: 520)
         .task(id: "\(left.id?.uuidString ?? left.title):\(right.id?.uuidString ?? right.title)") {
             do {
-                comparison = try await service.compare(left: left, right: right, language: language)
+                comparison = try await service.compare(
+                    left: left,
+                    right: right,
+                    language: language,
+                    preferredLanguage: preferredLanguage
+                )
             } catch {
                 failureMessage = error.localizedDescription
             }

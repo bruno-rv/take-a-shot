@@ -33,6 +33,16 @@ Prepare these fixtures:
 - A short MP4 with a clear spoken sentence in the selected locale, plus an MP4
   with no audio track. Do not use a recording containing personal information.
 
+## AI Language check
+
+In the editor's **Apple Intelligence** panel, select each language once and
+also test **Automatic**. Confirm that new responses, generated titles,
+annotation commands and summaries, Smart Compare explanations, the Copy for AI
+template, and recording summaries follow the selected output language.
+Confirm that source OCR, transcripts, fallback extracts, and the system or app
+language do not change. Change the choice for an existing capture and verify
+that its metadata changes only after **Analyze Again**.
+
 ## Nine flows
 
 | # | Flow and example | Visual checks | Offline and limit checks |

@@ -5,6 +5,70 @@ import XCTest
 final class CaptureMetadataTests: XCTestCase {
     private let fallback = LocalMetadataGenerator { _, _ in nil }
 
+    func testAILanguageUsesEnglishForMissingOrInvalidIsolatedPreference() throws {
+        let suiteName = "CaptureMetadataTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(AILanguage.current(from: defaults), .english)
+        defaults.set(AILanguage.german.rawValue, forKey: AILanguage.preferenceKey)
+        XCTAssertEqual(AILanguage.current(from: defaults), .german)
+        defaults.set("not-a-language", forKey: AILanguage.preferenceKey)
+        XCTAssertEqual(AILanguage.current(from: defaults), .english)
+    }
+
+    func testAILanguageLocalesPromptsAndAutomaticResolution() {
+        XCTAssertEqual(AILanguage.english.locale?.identifier, Locale(identifier: "en-US").identifier)
+        XCTAssertEqual(AILanguage.german.locale?.identifier, Locale(identifier: "de-DE").identifier)
+        XCTAssertEqual(AILanguage.spanish.locale?.identifier, Locale(identifier: "es-ES").identifier)
+        XCTAssertEqual(AILanguage.french.locale?.identifier, Locale(identifier: "fr-FR").identifier)
+        XCTAssertEqual(AILanguage.portugueseBrazil.locale?.identifier, Locale(identifier: "pt-BR").identifier)
+        XCTAssertEqual(AILanguage.portuguesePortugal.locale?.identifier, Locale(identifier: "pt-PT").identifier)
+        XCTAssertNil(AILanguage.automatic.locale)
+        XCTAssertTrue(AILanguage.portugueseBrazil.instruction.contains("pt-BR"))
+        XCTAssertTrue(AILanguage.portuguesePortugal.instruction.contains("pt-PT"))
+        XCTAssertTrue(LocalMetadataGenerator.metadataInstructions(for: .german).contains("Deutsch"))
+        XCTAssertFalse(
+            LocalMetadataGenerator.metadataInstructions(for: .german)
+                .contains("(outputLanguage.instruction)")
+        )
+        XCTAssertEqual(
+            AILanguage.automatic.resolved(for: "Die Rechnung wurde gestern bezahlt und ist abgeschlossen."),
+            .german
+        )
+        XCTAssertEqual(
+            AILanguage.automatic.resolved(for: "The invoice was paid yesterday and is complete."),
+            .english
+        )
+    }
+
+    func testMetadataRereadsAILanguageAndKeepsDetectedSourceLanguage() async throws {
+        let suiteName = "CaptureMetadataTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let isolated = IsolatedLanguageDefaults(defaults)
+        let probe = MetadataLanguageProbe()
+        let generator = LocalMetadataGenerator(
+            promptedModel: { _, sourceLanguage, outputLanguage in
+                await probe.record(sourceLanguage: sourceLanguage, outputLanguage: outputLanguage)
+                return nil
+            },
+            languageProvider: { isolated.current }
+        )
+        let text = "A equipa apresentou os resultados mensais em Lisboa e fechou o relatório."
+
+        isolated.set(.german)
+        let german = try await generator.generate(text: text, sourceTitle: "Area capture")
+        isolated.set(.french)
+        let french = try await generator.generate(text: text, sourceTitle: "Area capture")
+
+        XCTAssertEqual(german.language, "pt")
+        XCTAssertEqual(french.language, "pt")
+        let observations = await probe.values
+        XCTAssertEqual(observations.map(\.outputLanguage), [.german, .french])
+        XCTAssertEqual(observations.map(\.sourceLanguage), ["pt", "pt"])
+    }
+
     func testModelUsesBoundedTextAndNormalizesSuggestions() async throws {
         let text = String(repeating: "A equipa vai apresentar os resultados mensais em Lisboa. ", count: 100)
         let generator = LocalMetadataGenerator { sample, language in
@@ -66,7 +130,7 @@ final class CaptureMetadataTests: XCTestCase {
         struct ModelError: Error {}
         let text = "Error: connection failed in Snowflake\nAuthentication token invalid"
         let expected = try await fallback.generate(text: text, sourceTitle: "Area capture")
-        let models: [LocalMetadataGenerator.Model] = [
+        let models: [LocalMetadataGenerator.LegacyModel] = [
             { _, _ in throw ModelError() },
             { _, _ in ("", "Code", ["code"], "Missing title") },
             { _, _ in ("Bad category", "Unknown", ["code"], "Unsupported category") },
@@ -93,5 +157,34 @@ final class CaptureMetadataTests: XCTestCase {
             _ = try await generator.generate(text: "Error: connection failed", sourceTitle: "Area")
             XCTFail("Cancellation must propagate")
         } catch is CancellationError {}
+    }
+}
+
+private final class IsolatedLanguageDefaults: @unchecked Sendable {
+    private let defaults: UserDefaults
+
+    init(_ defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    var current: AILanguage {
+        AILanguage.current(from: defaults)
+    }
+
+    func set(_ language: AILanguage) {
+        defaults.set(language.rawValue, forKey: AILanguage.preferenceKey)
+    }
+}
+
+private actor MetadataLanguageProbe {
+    struct Observation: Sendable {
+        let sourceLanguage: String?
+        let outputLanguage: AILanguage
+    }
+
+    private(set) var values: [Observation] = []
+
+    func record(sourceLanguage: String?, outputLanguage: AILanguage) {
+        values.append(Observation(sourceLanguage: sourceLanguage, outputLanguage: outputLanguage))
     }
 }
