@@ -20,12 +20,21 @@ sdk_path=$(DEVELOPER_DIR="$developer_directory" xcrun --sdk macosx --show-sdk-pa
     print -u2 -- "Full-Xcode swiftc not found at $developer_directory"
     exit 1
 }
-[[ -f "$source_root/TakeAShot/CaptureModels.swift" &&
-   -f "$source_root/TakeAShot/ImagePipeline.swift" &&
-   -f "$source_root/TakeAShot/CaptureLibrary.swift" ]] || {
-    print -u2 -- "CaptureLibrary sources not found below $source_root"
-    exit 1
-}
+source_files=(
+    "$source_root/TakeAShot/CaptureModels.swift"
+    "$source_root/TakeAShot/ImagePipeline.swift"
+)
+for source_name in CaptureMetadata.swift DocumentRecognition.swift IntelligenceStore.swift SmartSearch.swift; do
+    source_path="$source_root/TakeAShot/$source_name"
+    [[ -f "$source_path" ]] && source_files+=("$source_path")
+done
+source_files+=("$source_root/TakeAShot/CaptureLibrary.swift")
+for source_path in "${source_files[@]}"; do
+    [[ -f "$source_path" ]] || {
+        print -u2 -- "CaptureLibrary sources not found below $source_root"
+        exit 1
+    }
+done
 
 source_revision=$(git -C "$source_root" rev-parse --verify HEAD 2>/dev/null || true)
 operating_system_version=$(sw_vers -productVersion 2>/dev/null || true)
@@ -33,10 +42,9 @@ architecture=$(uname -m)
 swift_version=$("$swiftc_path" --version 2>&1 | /usr/bin/tr '\n' ' ' | /usr/bin/sed -E 's/[[:space:]]+$//')
 
 DEVELOPER_DIR="$developer_directory" SDKROOT="$sdk_path" "$swiftc_path" -sdk "$sdk_path" -O -whole-module-optimization \
-    "$source_root/TakeAShot/CaptureModels.swift" \
-    "$source_root/TakeAShot/ImagePipeline.swift" \
-    "$source_root/TakeAShot/CaptureLibrary.swift" \
+    "${source_files[@]}" \
     "$repository_root/Benchmarks/CaptureLibraryBenchmark.swift" \
+    -lsqlite3 \
     -o "$build_directory/CaptureLibraryBenchmark"
 
 CAPTURE_LIBRARY_BENCHMARK_SOURCE_ROOT="$source_root" \

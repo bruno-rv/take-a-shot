@@ -80,6 +80,9 @@ struct MacContentView<Registrar: HotKeyRegistering>: View {
             .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
+        .sheet(item: $appState.tableSource) { source in
+            ScreenshotTableView(loadImage: source.render)
+        }
     }
 
     private var shortcutGuidance: CaptureShortcutGuidance {
@@ -435,7 +438,8 @@ struct MacEditorCanvas: View {
     }
 
     private var captureTitle: String {
-        appState.activeCapture?.title ?? "No capture yet"
+        guard let capture = appState.activeCapture else { return "No capture yet" }
+        return appState.libraryRecords.first(where: { $0.id == capture.id })?.displayTitle ?? capture.title
     }
 
     private var captureMetadata: String {
@@ -685,12 +689,78 @@ struct MacInspector: View {
                 .buttonStyle(DarkCapsuleButtonStyle())
                 .disabled(appState.activeCapture == nil)
 
+                Button(action: appState.showTable) {
+                    Label("Screenshot to Table…", systemImage: "tablecells")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(
+                    !ScreenshotTableReader.isSupported
+                        || !appState.canStartCapture
+                        || appState.activeCapture == nil
+                )
+                .help(
+                    ScreenshotTableReader.isSupported
+                        ? "Extract a table from the current crop and edits"
+                        : "Table recognition requires macOS 26 or later."
+                )
+
                 HStack {
                     Button("Export PNG") { appState.saveActiveCapture(format: .png) }
                     Button("Export JPEG") { appState.saveActiveCapture(format: .jpeg) }
                 }
                 .buttonStyle(.bordered)
                 .disabled(appState.activeCapture == nil)
+            }
+
+            inspectorPanel {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Apple Intelligence")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.55))
+                        Text("Assist and protect")
+                            .font(.headline.weight(.bold))
+                    }
+                    Spacer()
+                    Image(systemName: "sparkles")
+                }
+
+                Menu {
+                    Button("Ask Screenshot", systemImage: "sparkles") {
+                        appState.intelligenceActions.openAssistant(.askScreenshot)
+                    }
+                    .disabled(appState.activeCapture == nil)
+                    Button("Screenshot to Markdown", systemImage: "doc.text") {
+                        appState.intelligenceActions.openAssistant(.screenshotToMarkdown)
+                    }
+                    .disabled(appState.activeCapture == nil)
+                    Button("Copy for AI", systemImage: "doc.on.clipboard") {
+                        appState.intelligenceActions.openAssistant(.copyForAI)
+                    }
+                    .disabled(appState.activeCapture == nil)
+                    Divider()
+                    Button("Smart Redaction", systemImage: "eye.slash") {
+                        appState.intelligenceActions.openSmartRedaction()
+                    }
+                    .disabled(appState.activeCapture == nil)
+                    Button("Smart Annotation", systemImage: "wand.and.stars") {
+                        appState.intelligenceActions.openSmartAnnotation()
+                    }
+                    .disabled(appState.activeCapture == nil)
+                    Button("Smart Compare", systemImage: "square.2.layers.3d") {
+                        appState.intelligenceActions.openSmartCompare()
+                    }
+                } label: {
+                    Label(
+                        appState.intelligenceActions.busyFeature?.title ?? "Open Intelligence Tools",
+                        systemImage: appState.intelligenceActions.busyFeature == nil ? "sparkles" : "hourglass"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .menuStyle(.borderlessButton)
+                .disabled(appState.intelligenceActions.busyFeature != nil)
+                .accessibilityLabel("Apple Intelligence tools")
             }
 
             inspectorPanel {
@@ -703,11 +773,19 @@ struct MacInspector: View {
                             .font(.headline.weight(.bold))
                     }
                     Spacer()
-                    Image(systemName: "photo.stack")
+                    Button {
+                        appState.intelligenceActions.openSmartSearch()
+                    } label: {
+                        Label("Smart Search", systemImage: "magnifyingglass")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Smart Search and Collections")
+                    .accessibilityLabel("Open Smart Search and Collections")
                 }
 
                 TextField(
-                    "Search title, OCR, kind, or tags",
+                    "Search text, category, or tags",
                     text: Binding(
                         get: { appState.searchText },
                         set: appState.search
@@ -834,10 +912,68 @@ struct MacInspector: View {
 
 }
 
+struct CaptureAnalysisView: View {
+    let record: CaptureRecord
+    let reanalyze: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("On-device analysis", systemImage: "text.viewfinder")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(record.displayTitle).font(.headline)
+            if let metadata = record.metadata {
+                HStack {
+                    Text(metadata.category).fontWeight(.medium)
+                    if let code = metadata.language {
+                        Text(Locale.current.localizedString(forLanguageCode: code) ?? code)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !metadata.summary.isEmpty { Text(metadata.summary) }
+                if !metadata.tags.isEmpty {
+                    Text(metadata.tags.map { "#" + $0 }.joined(separator: "  "))
+                        .foregroundStyle(.tint)
+                }
+                if record.ocrText.isEmpty { Text("No text detected.") }
+            }
+            Divider()
+            if record.title != record.displayTitle {
+                Text("Original title · \(record.title)").font(.caption)
+            }
+            Text("Based on the original screenshot, including areas later cropped or blurred.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if record.analysisState == .failed {
+                Text("Analysis couldn’t finish. Try again.").foregroundStyle(.orange)
+            }
+            HStack {
+                if record.analysisState == .processing {
+                    ProgressView().controlSize(.small)
+                    Text("Analyzing…")
+                } else {
+                    if let metadata = record.metadata {
+                        Text(metadata.generator == "apple.foundationmodels" ? "Apple Intelligence" : "Local extraction")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Analyze Again", action: reanalyze)
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .padding(16)
+        .frame(width: 320, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 private struct LibraryRecordRow: View {
     @EnvironmentObject private var appState: AppState
     let record: CaptureRecord
 
+    @State private var showsAnalysis = false
     @State private var confirmsDelete = false
     @FocusState private var tagsFieldIsFocused: Bool
 
@@ -846,14 +982,27 @@ private struct LibraryRecordRow: View {
             HStack(spacing: 9) {
                 LibraryThumbnail(recordID: record.id)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(record.title)
+                    Text(record.displayTitle)
                         .font(.caption.weight(.bold))
                         .lineLimit(1)
+                        .help(record.displayTitle)
                     Text(metadata)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.58))
+                        .lineLimit(1)
+                        .foregroundStyle(.white.opacity(0.65))
                 }
-                Spacer()
+                Spacer(minLength: 0)
+                if !record.kind.isRecording {
+                    Button { showsAnalysis = true } label: {
+                        Image(systemName: record.analysisState == .processing ? "hourglass" : "info.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Analysis for \(record.displayTitle)")
+                    .help("View on-device analysis")
+                    .popover(isPresented: $showsAnalysis) {
+                        CaptureAnalysisView(record: record) { appState.reanalyze(record.id) }
+                    }
+                }
             }
 
             TextField(
@@ -875,7 +1024,7 @@ private struct LibraryRecordRow: View {
                         persistTags()
                     }
                 }
-                .accessibilityLabel("Tags for \(record.title)")
+                .accessibilityLabel("Tags for \(record.displayTitle)")
 
             HStack(spacing: 5) {
                 recordButton("Open", symbol: "arrow.up.forward.app") {
@@ -886,6 +1035,12 @@ private struct LibraryRecordRow: View {
                 }
                 Menu {
                     if record.kind == .video || record.kind == .gif {
+                        if record.kind == .video {
+                            Button("Recording Intelligence", systemImage: "waveform.and.magnifyingglass") {
+                                appState.intelligenceActions.openRecordingIntelligence(id: record.id)
+                            }
+                            Divider()
+                        }
                         Button("Original \(record.kind == .gif ? "GIF" : "MP4")") {
                             appState.exportRecord(record.id, format: .png)
                         }
@@ -913,7 +1068,7 @@ private struct LibraryRecordRow: View {
         .onAppear { appState.beginTagDraft(for: record) }
         .onChange(of: record.tags) { appState.beginTagDraft(for: record) }
         .confirmationDialog(
-            "Delete \(record.title)?",
+            "Delete \(record.displayTitle)?",
             isPresented: $confirmsDelete,
             titleVisibility: .visible
         ) {
@@ -933,7 +1088,7 @@ private struct LibraryRecordRow: View {
         if let duration = record.duration {
             return "\(record.kind.rawValue.capitalized) · \(dimensions) · \(duration.formatted(.number.precision(.fractionLength(1))))s"
         }
-        return "\(record.kind.rawValue.capitalized) · \(dimensions)"
+        return "\(record.metadata?.category ?? record.kind.rawValue.capitalized) · \(dimensions)"
     }
 
     private func recordButton(

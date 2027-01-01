@@ -1314,18 +1314,48 @@ final class AppCapturePublisher: CapturePublishing, CaptureOperationReporting {
     }
 }
 
+@MainActor
+enum AppClipboard {
+    static func write(_ value: any NSPasteboardWriting) throws {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([value]) else {
+            throw CaptureError.captureFailed("Could not write to the clipboard. Try copying again.")
+        }
+    }
+}
+
 struct LiveAppCaptureExporter: AppCaptureExporting {
     private let renderService = DetachedAnnotationRenderService()
+    private let suggestedTitle: @Sendable (UUID) async -> String?
+
+    init(suggestedTitle: @escaping @Sendable (UUID) async -> String? = { _ in nil }) {
+        self.suggestedTitle = suggestedTitle
+    }
+
+    func suggestedName(for document: AnnotationDocument, format: ExportFormat) async -> String {
+        let id = document.captureID
+        let fallback = "TakeAShot-\(id.uuidString).\(format.fileExtension)"
+        // OCR covers the original. Never put potentially obscured content in an
+        // edited screenshot's file name, even if a suggestion is already cached.
+        guard document.cropRect == nil, document.items.isEmpty,
+              let title = await suggestedTitle(id) else { return fallback }
+        let allowed = CharacterSet.alphanumerics.union(.init(charactersIn: "-_"))
+        let words = title.components(separatedBy: allowed.inverted).filter { !$0.isEmpty }
+        let stem = String(words.joined(separator: " ").unicodeScalars.prefix(48))
+            .trimmingCharacters(in: .whitespaces)
+        guard !stem.isEmpty else { return fallback }
+        return "\(stem)-\(id.uuidString.prefix(6)).\(format.fileExtension)"
+    }
 
     func copy(capture: CapturedImage, document: AnnotationDocument) async throws {
         let rendered = try await renderService.render(capture: capture, document: document)
-        await MainActor.run {
+        try await MainActor.run {
             let image = NSImage(
                 cgImage: rendered,
                 size: CGSize(width: rendered.width, height: rendered.height)
             )
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.writeObjects([image])
+            try AppClipboard.write(image)
         }
     }
 
@@ -1335,7 +1365,7 @@ struct LiveAppCaptureExporter: AppCaptureExporting {
         format: ExportFormat
     ) async throws {
         guard let destination = await chooseDestination(
-            suggestedName: "TakeAShot-\(capture.id.uuidString).\(format.fileExtension)",
+            suggestedName: await suggestedName(for: document, format: format),
             contentType: format.contentType
         ) else { return }
         let rendered = try await renderService.render(capture: capture, document: document)
@@ -1415,9 +1445,8 @@ struct LiveAppCaptureExporter: AppCaptureExporting {
     }
 
     func copyFile(at url: URL) async throws {
-        await MainActor.run {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.writeObjects([url as NSURL])
+        try await MainActor.run {
+            try AppClipboard.write(url as NSURL)
         }
     }
 

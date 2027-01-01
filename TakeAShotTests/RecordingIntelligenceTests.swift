@@ -1,0 +1,183 @@
+import Combine
+import Foundation
+import XCTest
+@testable import TakeAShot
+
+final class RecordingIntelligenceTests: XCTestCase {
+    func testTranscriptResultRoundTripsWithTimestampedSegments() throws {
+        let result = RecordingIntelligenceResult(
+            sourceFingerprint: "device:inode:size:mtime",
+            localeIdentifier: "pt-PT",
+            generatedAt: Date(timeIntervalSince1970: 123),
+            transcript: [
+                RecordingTranscriptSegment(start: 1.25, duration: 2.5, text: "Olá equipa."),
+                RecordingTranscriptSegment(start: 8, duration: 1.75, text: "Vamos começar."),
+            ],
+            summary: "A reunião começa com a equipa."
+        )
+
+        let data = try JSONEncoder().encode(result)
+        let decoded = try JSONDecoder().decode(RecordingIntelligenceResult.self, from: data)
+
+        XCTAssertEqual(decoded, result)
+        XCTAssertEqual(decoded.transcriptText, "Olá equipa. Vamos começar.")
+    }
+
+    func testTranscriptSearchIsCaseAndDiacriticInsensitiveAndKeepsTime() {
+        let first = RecordingTranscriptSegment(
+            start: 4.5,
+            duration: 2,
+            text: "A reunião começa agora"
+        )
+        let second = RecordingTranscriptSegment(
+            start: 18,
+            duration: 1,
+            text: "Outro assunto"
+        )
+
+        let matches = RecordingIntelligenceController.matches(
+            query: "REUNIAO",
+            in: [first, second]
+        )
+
+        XCTAssertEqual(matches.count, 1)
+        XCTAssertEqual(matches.first?.segmentID, first.id)
+        XCTAssertEqual(matches.first?.start, 4.5)
+        XCTAssertEqual(matches.first?.duration, 2)
+        XCTAssertEqual(matches.first?.snippet, first.text)
+    }
+
+    @MainActor
+    func testControllerPublishesResultAndSeeksFromSearchMatch() async {
+        let segment = RecordingTranscriptSegment(
+            start: 42.25,
+            duration: 3,
+            text: "The launch checklist is ready"
+        )
+        let expected = RecordingIntelligenceResult(
+            sourceFingerprint: "fixture",
+            localeIdentifier: "en-US",
+            generatedAt: .now,
+            transcript: [segment],
+            summary: "The launch checklist is ready."
+        )
+        let service = ImmediateRecordingIntelligenceService(result: expected)
+        let request = RecordingIntelligenceRequest(
+            recordingID: UUID(),
+            url: URL(fileURLWithPath: "/tmp/fixture.mp4"),
+            title: "Fixture"
+        )
+        let completedExpectation = expectation(description: "analysis completed")
+        let seekExpectation = expectation(description: "seek callback")
+        var soughtTime: TimeInterval?
+
+        let controller = RecordingIntelligenceController(
+            request: request,
+            service: service,
+            onSeek: { time in
+                soughtTime = time
+                seekExpectation.fulfill()
+            }
+        )
+        let cancellable = controller.$state.sink { state in
+            if state == .completed { completedExpectation.fulfill() }
+        }
+        controller.start()
+
+        await fulfillment(of: [completedExpectation], timeout: 1)
+        controller.query = "CHECKLIST"
+        guard let match = controller.matches.first else {
+            XCTFail("Expected the transcript match")
+            return
+        }
+        controller.seek(to: match)
+        await fulfillment(of: [seekExpectation], timeout: 1)
+        XCTAssertEqual(soughtTime, 42.25)
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testServiceRejectsNonMP4WithoutOpeningIt() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("take-a-shot-recording-intelligence-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("recording.mov")
+        try Data("not an MP4".utf8).write(to: source)
+
+        let service = LocalRecordingIntelligenceService()
+        let request = RecordingIntelligenceRequest(
+            recordingID: UUID(),
+            url: source,
+            title: "Invalid fixture"
+        )
+
+        do {
+            _ = try await service.analyze(request: request) { _ in }
+            XCTFail("Expected the MP4 format error")
+        } catch let error as RecordingIntelligenceError {
+            XCTAssertEqual(error, .unsupportedFormat)
+        }
+    }
+
+    @MainActor
+    func testSpeechModelInstallIsExplicitAndCanUseAnOfflineFake() async {
+        let service = InstallOnlyRecordingIntelligenceService()
+        let controller = RecordingIntelligenceController(
+            request: RecordingIntelligenceRequest(
+                recordingID: UUID(),
+                url: URL(fileURLWithPath: "/tmp/fixture.mp4"),
+                title: "Fixture"
+            ),
+            service: service
+        )
+        let firstNeedsModel = expectation(description: "model request is surfaced")
+        let secondNeedsModel = expectation(description: "analysis retries after installation")
+        var needsModelCount = 0
+        let cancellable = controller.$state.sink { state in
+            guard state == .needsSpeechModel else { return }
+            needsModelCount += 1
+            if needsModelCount == 1 { firstNeedsModel.fulfill() }
+            if needsModelCount == 2 { secondNeedsModel.fulfill() }
+        }
+
+        controller.start()
+        await fulfillment(of: [firstNeedsModel], timeout: 1)
+        let countBeforeInstall = await service.installCount()
+        XCTAssertEqual(countBeforeInstall, 0)
+
+        controller.installSpeechModel()
+        await fulfillment(of: [secondNeedsModel], timeout: 1)
+        let countAfterInstall = await service.installCount()
+        XCTAssertEqual(countAfterInstall, 1)
+        withExtendedLifetime(cancellable) {}
+    }
+}
+
+private struct ImmediateRecordingIntelligenceService: RecordingIntelligenceServicing {
+    let result: RecordingIntelligenceResult
+
+    func analyze(
+        request: RecordingIntelligenceRequest,
+        progress: @escaping @Sendable (RecordingIntelligenceProgress) -> Void
+    ) async throws -> RecordingIntelligenceResult {
+        progress(.init(phase: .transcribing, fraction: nil))
+        return result
+    }
+}
+
+private actor InstallOnlyRecordingIntelligenceService: RecordingIntelligenceServicing {
+    private var count = 0
+
+    func analyze(
+        request: RecordingIntelligenceRequest,
+        progress: @escaping @Sendable (RecordingIntelligenceProgress) -> Void
+    ) async throws -> RecordingIntelligenceResult {
+        throw RecordingIntelligenceError.speechModelUnavailable
+    }
+
+    func installSpeechModel(for locale: Locale) async throws {
+        count += 1
+    }
+
+    func installCount() -> Int { count }
+}

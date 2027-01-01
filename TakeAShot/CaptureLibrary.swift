@@ -3,35 +3,10 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
-import Vision
+import NaturalLanguage
 
 protocol OCRRecognizing: Sendable {
     func recognizeText(in image: CGImage) async throws -> String
-}
-
-struct VisionOCRService: OCRRecognizing {
-    func recognizeText(in image: CGImage) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let request = VNRecognizeTextRequest { request, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-                    let text = (request.results as? [VNRecognizedTextObservation])?
-                        .compactMap { $0.topCandidates(1).first?.string }
-                        .joined(separator: "\n") ?? ""
-                    continuation.resume(returning: text)
-                }
-                request.recognitionLevel = .accurate
-                do {
-                    try VNImageRequestHandler(cgImage: image).perform([request])
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
-    }
 }
 
 enum CaptureLibraryError: Error, Equatable {
@@ -131,8 +106,38 @@ actor CaptureLibraryStore {
         let originalURL: URL
     }
 
+    private struct SmartEmbeddingAvailabilityKey: Hashable {
+        let id: UUID
+        let source: String
+        let modelIdentifier: String
+        let revision: Int
+    }
+
+    private struct ImageFileFingerprint: Equatable {
+        let device: Int64
+        let inode: UInt64
+        let size: Int64
+        let mode: UInt32
+        let modificationSeconds: Int64
+        let modificationNanoseconds: Int64
+        let changeSeconds: Int64
+        let changeNanoseconds: Int64
+
+        var sourceID: String {
+            "\(device):\(inode):\(size):\(modificationSeconds):\(modificationNanoseconds):\(changeSeconds):\(changeNanoseconds)"
+        }
+    }
+
     private let rootURL: URL
     private let ocr: any OCRRecognizing
+    private let metadataGenerator: any CaptureMetadataGenerating
+    private let smartSearchEngine: SmartSearchEngine
+    private nonisolated let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    nonisolated var analysisUpdates: AsyncStream<Void>? { updates.stream }
+    private var analysis: [UUID: IndexedCapture] = [:]
+    private var analysisFingerprint: ImageFileFingerprint?
+    private var failedAnalysis: Set<UUID> = []
+    private var runningOCR: UUID?
     private let fileOperations: CaptureLibraryFileOperations
     private let didPublishCapture: @Sendable (UUID) async -> Void
     private let fileManager = FileManager.default
@@ -141,29 +146,35 @@ actor CaptureLibraryStore {
     private var currentLoadIssues: [CaptureLibraryLoadIssue] = []
     private var pendingOCRJobs: [OCRJob] = []
     private var ocrWorkerTask: Task<Void, Never>?
+    // A missing model is remembered for this source/model revision so an
+    // unavailable Natural Language model cannot cause a retry loop on every key.
+    private var unavailableSmartEmbeddings: Set<SmartEmbeddingAvailabilityKey> = []
+    // Reuse successful decodes, not path checks; every hit requires fresh file metadata.
+    private var decodedImageFingerprints: [URL: ImageFileFingerprint] = [:]
 
     init(
         rootURL: URL,
         ocr: any OCRRecognizing,
+        metadataGenerator: any CaptureMetadataGenerating = LocalMetadataGenerator(),
         fileOperations: CaptureLibraryFileOperations = .live,
-        didPublishCapture: @escaping @Sendable (UUID) async -> Void = { _ in }
+        didPublishCapture: @escaping @Sendable (UUID) async -> Void = { _ in },
+        smartSearchEmbeddingProvider: any SmartSearchEmbeddingProviding = NaturalLanguageSmartEmbeddingProvider()
     ) {
         self.rootURL = rootURL.resolvingSymlinksInPath().standardizedFileURL
         self.ocr = ocr
+        self.metadataGenerator = metadataGenerator
+        self.smartSearchEngine = SmartSearchEngine(embeddingProvider: smartSearchEmbeddingProvider)
         self.fileOperations = fileOperations
         self.didPublishCapture = didPublishCapture
     }
 
     deinit {
+        updates.continuation.finish()
         ocrWorkerTask?.cancel()
     }
 
     func load() async throws -> [CaptureRecord] {
-        let lock = try await IndexMutationLock.acquire(rootURL: rootURL)
-        defer { lock.release() }
-        try await reloadFromDisk()
-        try await reconcileFinalizedRecordings()
-        return visibleRecords
+        try await load(matching: "")
     }
 
     func load(matching query: String) async throws -> [CaptureRecord] {
@@ -171,6 +182,7 @@ actor CaptureLibraryStore {
         defer { lock.release() }
         try await reloadFromDisk()
         try await reconcileFinalizedRecordings()
+        restoreAnalysis()
         return matchingRecords(query)
     }
 
@@ -184,6 +196,7 @@ actor CaptureLibraryStore {
             indexedRecords = []
             visibleRecords = []
             currentLoadIssues = []
+            decodedImageFingerprints.removeAll()
             return
         }
 
@@ -457,7 +470,7 @@ actor CaptureLibraryStore {
             visibleRecords += validatedVisibleRecords([record])
             await didPublishCapture(image.id)
             try Task.checkCancellation()
-            scheduleOCR(id: image.id, originalURL: originalURL)
+            scheduleOCR(id: image.id, originalURL: originalURL, prioritize: ocr is any DocumentRecognizing)
             return record
         } catch let persistenceError {
             if didPublish {
@@ -593,18 +606,44 @@ actor CaptureLibraryStore {
         matchingRecords(query)
     }
 
-    private func matchingRecords(_ query: String) -> [CaptureRecord] {
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedQuery.isEmpty else { return visibleRecords }
-        let foldedQuery = searchKey(trimmedQuery)
+    func smartSearch(_ query: SmartSearchQuery) async -> [SmartSearchResult] {
+        let semantic = query.mode != .literalOnly
+            && !query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var documents = await smartSearchDocuments(includePassages: semantic)
+        if semantic {
+            await ensureSmartSearchEmbeddings(for: documents)
+            documents = await smartSearchDocuments(includePassages: true)
+        }
+        return await smartSearchEngine.search(query, in: documents)
+    }
 
-        return visibleRecords.filter { record in
-            searchKey(record.title).contains(foldedQuery)
-                || searchKey(record.kind.rawValue).contains(foldedQuery)
-                || searchKey(record.ocrText).contains(foldedQuery)
-                || record.tags.contains {
-                    searchKey($0).contains(foldedQuery)
-                }
+    func smartCollections(
+        matching query: SmartSearchQuery = .init()
+    ) async -> [SmartCollection] {
+        let documents = await smartSearchDocuments(includePassages: false)
+        return smartSearchEngine.collections(in: documents, matching: query)
+    }
+
+    private func matchingRecords(_ query: String) -> [CaptureRecord] {
+        let foldedQuery = searchKey(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        let processing = Set(pendingOCRJobs.map(\.id)).union([runningOCR].compactMap { $0 })
+        return visibleRecords.compactMap { original in
+            var record = original
+            if let result = analysis[record.id] {
+                record.metadata = result.metadata
+                record.ocrText = result.text
+            }
+            if ocr is any DocumentRecognizing {
+                if processing.contains(record.id) { record.analysisState = .processing }
+                else if failedAnalysis.contains(record.id) { record.analysisState = .failed }
+            }
+            guard !foldedQuery.isEmpty else { return record }
+            var fields = [record.title, record.kind.rawValue] + record.tags
+            if let metadata = record.metadata {
+                fields += [metadata.title, metadata.category, metadata.summary] + metadata.tags
+            }
+            return fields.contains { searchKey($0).contains(foldedQuery) }
+                || searchKey(record.ocrText).contains(foldedQuery) ? record : nil
         }
     }
 
@@ -751,6 +790,7 @@ actor CaptureLibraryStore {
         var updatedRecords = indexedRecords
         updatedRecords.remove(at: index)
         do {
+            if !record.kind.isRecording { try removeAnalysis(for: id) }
             try publish(updatedRecords)
         } catch let primaryError {
             try restore(staged, after: primaryError)
@@ -795,6 +835,7 @@ actor CaptureLibraryStore {
                     try publish(updatedRecords)
                     indexedRecords = updatedRecords
                     visibleRecords = validatedVisibleRecords(updatedRecords)
+                    try removeAnalysis(for: id)
                 }
             }
         } catch {
@@ -945,6 +986,7 @@ actor CaptureLibraryStore {
             seenPaths.formUnion(paths)
             valid.append(record)
         }
+        decodedImageFingerprints = decodedImageFingerprints.filter { seenPaths.contains($0.key.path) }
         return (valid, issues)
     }
 
@@ -991,6 +1033,23 @@ actor CaptureLibraryStore {
     }
 
     private func isDecodableImage(at url: URL) -> Bool {
+        guard let fingerprint = imageFileFingerprint(at: url) else {
+            decodedImageFingerprints.removeValue(forKey: url)
+            return false
+        }
+        if decodedImageFingerprints[url] == fingerprint {
+            return true
+        }
+        decodedImageFingerprints.removeValue(forKey: url)
+        guard decodeImageIO(at: url) else { return false }
+        guard let confirmed = imageFileFingerprint(at: url), confirmed == fingerprint else {
+            return true
+        }
+        decodedImageFingerprints[url] = fingerprint
+        return true
+    }
+
+    private func decodeImageIO(at url: URL) -> Bool {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetStatus(source) == .statusComplete,
               CGImageSourceGetCount(source) > 0,
@@ -1005,6 +1064,23 @@ actor CaptureLibraryStore {
               ) else { return false }
         return image.width > 0 && image.height > 0
     }
+
+    private func imageFileFingerprint(at url: URL) -> ImageFileFingerprint? {
+        var information = stat()
+        let result = url.path.withCString { Darwin.lstat($0, &information) }
+        guard result == 0, (information.st_mode & S_IFMT) == S_IFREG else { return nil }
+        return ImageFileFingerprint(
+            device: Int64(information.st_dev),
+            inode: UInt64(information.st_ino),
+            size: Int64(information.st_size),
+            mode: UInt32(information.st_mode),
+            modificationSeconds: Int64(information.st_mtimespec.tv_sec),
+            modificationNanoseconds: Int64(information.st_mtimespec.tv_nsec),
+            changeSeconds: Int64(information.st_ctimespec.tv_sec),
+            changeNanoseconds: Int64(information.st_ctimespec.tv_nsec)
+        )
+    }
+
 
     private func validateMediaRecords(
         _ records: [CaptureRecord]
@@ -1338,14 +1414,225 @@ actor CaptureLibraryStore {
         }
     }
 
-    private func scheduleOCR(id: UUID, originalURL: URL) {
-        pendingOCRJobs.append(OCRJob(id: id, originalURL: originalURL))
+    private func analysisURL() throws -> URL {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            _ = try safeRootFileURL(IntelligenceStore.filename + suffix)
+        }
+        return try safeRootFileURL(IntelligenceStore.filename)
+    }
+
+    /// Rebuild only a known corrupt, app-owned cache. Never reset a newer schema,
+    /// a locked database, or an unexpected filesystem object.
+    private func withAnalysisStore<T>(_ url: URL, _ body: (IntelligenceStore) throws -> T) throws -> T {
+        do {
+            return try body(IntelligenceStore(url: url))
+        } catch let error as IntelligenceStore.DatabaseError where error.isCorrupt {
+            let paths = try ["-journal", "-wal", "-shm", ""].map { suffix in
+                try safeRootFileURL(IntelligenceStore.filename + suffix)
+            }.filter { fileManager.fileExists(atPath: $0.path) }
+            guard paths.allSatisfy({ imageFileFingerprint(at: $0) != nil }) else { throw error }
+            for path in paths { try fileManager.removeItem(at: path) }
+            analysis = [:]
+            analysisFingerprint = nil
+            return try body(IntelligenceStore(url: url))
+        }
+    }
+
+    /// Called only on library load. A missing or unreadable cache must never prevent
+    /// access to the user's files. Failed jobs can be retried from the details view.
+    private func restoreAnalysis() {
+        guard ocr is any DocumentRecognizing else { return }
+        do {
+            let url = try analysisURL()
+            let fingerprint = imageFileFingerprint(at: url)
+            if fingerprint == nil {
+                analysis = [:]
+                analysisFingerprint = nil
+            } else if fingerprint != analysisFingerprint {
+                analysis = try withAnalysisStore(url) { try $0.summaries() }
+                analysisFingerprint = imageFileFingerprint(at: url)
+            }
+        } catch {
+            analysis = [:]
+            analysisFingerprint = nil
+        }
+        let queued = Set(pendingOCRJobs.map(\.id))
+        for record in visibleRecords.reversed() where !record.kind.isRecording {
+            guard let url = try? ownedFileURL(
+                for: record.originalFilename, role: .original(record.kind), recordID: record.id
+            ), let source = decodedImageFingerprints[url]?.sourceID ?? imageFileFingerprint(at: url)?.sourceID,
+                  analysis[record.id]?.source != source else { continue }
+            analysis[record.id] = nil
+            if !queued.contains(record.id), runningOCR != record.id, !failedAnalysis.contains(record.id) {
+                scheduleOCR(id: record.id, originalURL: url)
+            }
+        }
+    }
+
+    private func smartSearchDocuments(includePassages: Bool) async -> [SmartSearchDocument] {
+        restoreAnalysis()
+        let indexURL = includePassages ? try? analysisURL() : nil
+        let indexExists = indexURL.map { fileManager.fileExists(atPath: $0.path) } == true
+        let lock: IndexMutationLock?
+        if indexExists {
+            lock = try? await IndexMutationLock.acquire(rootURL: rootURL)
+        } else {
+            lock = nil
+        }
+        defer { lock?.release() }
+        let store = indexURL.flatMap { url -> IntelligenceStore? in
+            guard indexExists, lock != nil else { return nil }
+            return try? IntelligenceStore(url: url)
+        }
+        return visibleRecords.map { record in
+            let indexed = analysis[record.id]
+            let metadata = indexed?.metadata ?? record.metadata
+            let smartMetadata = SmartSearchMetadata(
+                title: metadata?.title ?? "",
+                category: metadata?.category ?? "",
+                tags: metadata?.tags ?? [],
+                summary: metadata?.summary ?? "",
+                language: metadata?.language
+            )
+            let passages: [SmartSearchPassage]
+            if includePassages,
+               let original = try? originalURL(for: record.id),
+               let source = imageFileFingerprint(at: original)?.sourceID,
+               let store,
+               let stored = try? store.passages(for: record.id, source: source) {
+                let language = smartMetadata.language
+                    ?? NLLanguageRecognizer.dominantLanguage(for: indexed?.text ?? record.ocrText)?.rawValue
+                let model = language.flatMap { smartSearchEngine.embeddingProvider.modelIdentifier(for: $0) }
+                let revision = language.flatMap { smartSearchEngine.embeddingProvider.revision(for: $0) }
+                let vectors: [Int: [Double]] = if let model, let revision {
+                    (try? store.embeddings(
+                        for: record.id,
+                        source: source,
+                        modelIdentifier: model,
+                        revision: revision
+                    )) ?? [:]
+                } else { [:] }
+                passages = stored.map { passage in
+                    SmartSearchPassage(
+                        ordinal: passage.ordinal,
+                        text: passage.text,
+                        embedding: vectors[passage.ordinal]
+                    )
+                }
+            } else {
+                passages = []
+            }
+            return SmartSearchDocument(
+                record: record,
+                metadata: smartMetadata,
+                passages: passages
+            )
+        }
+    }
+
+    private func ensureSmartSearchEmbeddings(for documents: [SmartSearchDocument]) async {
+        guard !Task.isCancelled else { return }
+        var pending: [(id: UUID, source: String, embeddings: [Int: SmartSearchEmbedding])] = []
+        for document in documents where !document.passages.isEmpty {
+            guard !Task.isCancelled else { return }
+            let language = document.metadata.language
+                ?? NLLanguageRecognizer.dominantLanguage(for: document.record.ocrText)?.rawValue
+            guard let language,
+                  let model = smartSearchEngine.embeddingProvider.modelIdentifier(for: language),
+                  let revision = smartSearchEngine.embeddingProvider.revision(for: language),
+                  let original = try? originalURL(for: document.record.id),
+                  let source = imageFileFingerprint(at: original)?.sourceID
+            else { continue }
+            let key = SmartEmbeddingAvailabilityKey(
+                id: document.record.id,
+                source: source,
+                modelIdentifier: model,
+                revision: revision
+            )
+            let missing = document.passages.filter { $0.embedding == nil }
+            guard !missing.isEmpty, !unavailableSmartEmbeddings.contains(key) else { continue }
+            var vectors: [Int: SmartSearchEmbedding] = [:]
+            for passage in missing {
+                guard !Task.isCancelled else { return }
+                guard let vector = await smartSearchEngine.embeddingProvider.embedding(
+                    for: passage.text,
+                    language: language
+                ), !vector.isEmpty else { continue }
+                vectors[passage.ordinal] = SmartSearchEmbedding(
+                    modelIdentifier: model,
+                    revision: revision,
+                    vector: vector
+                )
+            }
+            if vectors.isEmpty {
+                unavailableSmartEmbeddings.insert(key)
+            } else {
+                pending.append((document.record.id, source, vectors))
+            }
+        }
+        guard !pending.isEmpty, !Task.isCancelled else { return }
+        let lock = try? await IndexMutationLock.acquire(rootURL: rootURL)
+        defer { lock?.release() }
+        guard lock != nil else { return }
+        guard let url = try? analysisURL(), fileManager.fileExists(atPath: url.path),
+              let store = try? IntelligenceStore(url: url) else { return }
+        for entry in pending where !Task.isCancelled {
+            try? store.upsertEmbeddings(
+                id: entry.id,
+                source: entry.source,
+                embeddings: entry.embeddings
+            )
+        }
+    }
+
+    /// Retrieve source lines and citation coordinates only for the current original.
+    /// A file replaced since indexing must not inherit the previous image's evidence.
+    func passages(for id: UUID) async throws -> [CapturePassage] {
+        let lock = try await IndexMutationLock.acquire(rootURL: rootURL)
+        defer { lock.release() }
+        guard let record = visibleRecords.first(where: { $0.id == id }), !record.kind.isRecording,
+              let source = imageFileFingerprint(at: try originalURL(for: id)) else { return [] }
+        let url = try analysisURL()
+        guard fileManager.fileExists(atPath: url.path) else { return [] }
+        return try IntelligenceStore(url: url).passages(for: id, source: source.sourceID)
+    }
+
+    func suggestedTitle(for id: UUID) -> String? {
+        guard let result = analysis[id], !result.text.isEmpty else { return nil }
+        return result.metadata.title
+    }
+
+    func reanalyze(id: UUID) async throws {
+        guard ocr is any DocumentRecognizing,
+              let record = visibleRecords.first(where: { $0.id == id }), !record.kind.isRecording
+        else { throw CocoaError(.featureUnsupported) }
+        guard runningOCR != id, !pendingOCRJobs.contains(where: { $0.id == id }) else { return }
+        scheduleOCR(id: id, originalURL: try originalURL(for: id), prioritize: true)
+        updates.continuation.yield()
+    }
+
+    private func removeAnalysis(for id: UUID) throws {
+        let url = try analysisURL()
+        if fileManager.fileExists(atPath: url.path) {
+            try withAnalysisStore(url) { try $0.delete(id) }
+        }
+        analysis[id] = nil
+        failedAnalysis.remove(id)
+        pendingOCRJobs.removeAll { $0.id == id }
+        unavailableSmartEmbeddings = unavailableSmartEmbeddings.filter { $0.id != id }
+    }
+
+    private func scheduleOCR(id: UUID, originalURL: URL, prioritize: Bool = false) {
+        failedAnalysis.remove(id)
+        let job = OCRJob(id: id, originalURL: originalURL)
+        if prioritize { pendingOCRJobs.insert(job, at: 0) }
+        else { pendingOCRJobs.append(job) }
         guard ocrWorkerTask == nil else { return }
         startOCRWorker()
     }
 
     private func startOCRWorker() {
-        ocrWorkerTask = Task { [weak self] in
+        ocrWorkerTask = Task(priority: .utility) { [weak self] in
             await self?.runOCRWorker()
         }
     }
@@ -1359,15 +1646,59 @@ actor CaptureLibraryStore {
         defer { finishOCRWorker() }
         while !Task.isCancelled, !pendingOCRJobs.isEmpty {
             let job = pendingOCRJobs.removeFirst()
+            runningOCR = job.id
+            defer {
+                runningOCR = nil
+                if ocr is any DocumentRecognizing { updates.continuation.yield() }
+            }
             do {
-                let image = try makeOCRImage(at: job.originalURL)
-                let text = try await ocr.recognizeText(in: image)
-                try Task.checkCancellation()
-                try await updateOCR(text, for: job.id)
+                if let recognizer = ocr as? any DocumentRecognizing {
+                    try await analyze(job, using: recognizer)
+                } else {
+                    let image = try makeOCRImage(at: job.originalURL)
+                    let text = try await ocr.recognizeText(in: image)
+                    try Task.checkCancellation()
+                    try await updateOCR(text, for: job.id)
+                }
             } catch {
-                continue
+                if !Task.isCancelled, visibleRecords.contains(where: { $0.id == job.id }) {
+                    failedAnalysis.insert(job.id)
+                }
             }
         }
+    }
+
+    private func analyze(_ job: OCRJob, using recognizer: any DocumentRecognizing) async throws {
+        guard let source = imageFileFingerprint(at: job.originalURL) else { throw CocoaError(.fileNoSuchFile) }
+        let capture = try loadCapture(id: job.id)
+        let lines = try await recognizer.recognizeLines(in: capture.image)
+        try Task.checkCancellation()
+        let text = lines.map(\.text).joined(separator: "\n")
+        let metadata = try await metadataGenerator.generate(text: text, sourceTitle: capture.title)
+        try Task.checkCancellation()
+        let embeddings = try await makeSmartSearchEmbeddings(lines: lines, metadata: metadata)
+
+        // No lock during Vision or model inference. Recheck the immutable original
+        // after acquiring the lock so deletion/replacement wins even across processes.
+        let lock = try await IndexMutationLock.acquire(rootURL: rootURL)
+        defer { lock.release() }
+        try Task.checkCancellation()
+        guard visibleRecords.contains(where: { $0.id == job.id }),
+              try originalURL(for: job.id) == job.originalURL,
+              imageFileFingerprint(at: job.originalURL) == source else { return }
+        let url = try analysisURL()
+        let previous = imageFileFingerprint(at: url)
+        let result = try withAnalysisStore(url) { store in
+            try store.replace(
+                id: job.id,
+                source: source.sourceID,
+                metadata: metadata,
+                lines: lines,
+                embeddings: embeddings
+            )
+        }
+        analysis[job.id] = result
+        if previous == analysisFingerprint { analysisFingerprint = imageFileFingerprint(at: url) }
     }
 
     private func finishOCRWorker() {
@@ -1391,6 +1722,33 @@ actor CaptureLibraryStore {
             throw CocoaError(.fileReadCorruptFile)
         }
         return image
+    }
+
+    private func makeSmartSearchEmbeddings(
+        lines: [OCRLine],
+        metadata: CaptureMetadata
+    ) async throws -> [Int: SmartSearchEmbedding] {
+        let passages = CapturePassage.group(lines, for: UUID())
+        let language = metadata.language
+            ?? NLLanguageRecognizer.dominantLanguage(for: passages.map(\.text).joined(separator: "\n"))?.rawValue
+        guard let language,
+              let model = smartSearchEngine.embeddingProvider.modelIdentifier(for: language),
+              let revision = smartSearchEngine.embeddingProvider.revision(for: language)
+        else { return [:] }
+        var embeddings: [Int: SmartSearchEmbedding] = [:]
+        for passage in passages {
+            try Task.checkCancellation()
+            guard let vector = await smartSearchEngine.embeddingProvider.embedding(
+                for: passage.text,
+                language: language
+            ), !vector.isEmpty else { continue }
+            embeddings[passage.ordinal] = SmartSearchEmbedding(
+                modelIdentifier: model,
+                revision: revision,
+                vector: vector
+            )
+        }
+        return embeddings
     }
 
     private func updateOCR(_ text: String, for id: UUID) async throws {

@@ -3,6 +3,8 @@ import Foundation
 
 enum CaptureKind: String, Codable, Sendable {
     case area, window, display, scrolling, video, gif
+
+    var isRecording: Bool { self == .video || self == .gif }
 }
 
 enum ExportFormat: String, CaseIterable, Sendable {
@@ -204,6 +206,19 @@ struct CaptureRecord: Codable, Equatable, Identifiable, Sendable {
     var annotationFilename: String?
     var ocrText: String
     var tags: [String]
+
+    // Attached to library results only. The original index stays portable and
+    // user-authored tags and titles are never overwritten by background analysis.
+    var metadata: CaptureMetadata?
+    var analysisState: AnalysisState = .idle
+    var displayTitle: String { metadata?.title ?? title }
+
+    enum AnalysisState: Sendable { case idle, processing, failed }
+
+    private enum CodingKeys: CodingKey {
+        case id, kind, title, createdAt, lastEditedAt, pixelSize, duration
+        case originalFilename, editedFilename, thumbnailFilename, annotationFilename, ocrText, tags
+    }
 }
 
 struct NormalizedPoint: Codable, Equatable, Sendable {
